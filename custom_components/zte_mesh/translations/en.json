@@ -1,0 +1,105 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ZTE access point or router",
+        "description": "The device type is detected. In a mesh, also add the main device: only that one knows all clients. Note: some devices lock logins after a few wrong passwords.",
+        "data": {
+          "host": "IP address",
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "username": "Ignored when the device only asks for a password."
+        }
+      },
+      "devices": {
+        "title": "Tracked devices",
+        "description": "Pick the devices that get a presence entity. You can change this later in the options.",
+        "data": {
+          "devices": "Devices"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Log in again",
+        "description": "The device {host} rejected the password.",
+        "data": {
+          "password": "Password"
+        }
+      },
+      "certificate": {
+        "title": "The certificate has changed",
+        "description": "The device {host} has a different certificate than when it was added. This is normal after a firmware update or a reset. Otherwise someone in the network may be impersonating it, so do not enter the password.\n\nNew SHA-256 fingerprint: `{fingerprint}`\n\nEntering the password accepts the new certificate.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Wrong username or password",
+      "busy": "Cannot log in now: someone is logged in to the panel or logins are locked",
+      "cannot_connect": "Cannot connect to the device",
+      "unsupported": "The device answers, but its API is not supported",
+      "http_only": "The device only offers unencrypted HTTP. To accept that, enter the address with http:// in front",
+      "certificate_changed": "The device certificate has changed"
+    },
+    "abort": {
+      "already_configured": "This device is already added",
+      "reauth_successful": "New password saved",
+      "wrong_device": "A different device answers at this address"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Tracked devices",
+        "description": "Pick the devices that get a presence entity. You can change this later in the options.",
+        "data": {
+          "devices": "Devices"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "clients": {
+        "name": "Connected devices"
+      },
+      "node_clients": {
+        "name": "Devices: {node}"
+      },
+      "channel": {
+        "name": "Channel {band}"
+      },
+      "received_rate": {
+        "name": "Download"
+      },
+      "sent_rate": {
+        "name": "Upload"
+      },
+      "received": {
+        "name": "Downloaded data"
+      },
+      "sent": {
+        "name": "Uploaded data"
+      },
+      "link_speed": {
+        "name": "Wired link speed"
+      },
+      "network": {
+        "name": "Network {band}"
+      }
+    },
+    "binary_sensor": {
+      "uplink": {
+        "name": "Network connection"
+      },
+      "radio": {
+        "name": "Wi-Fi {band}"
+      },
+      "in_use": {
+        "name": "Data paused (panel in use)"
+      }
+    }
+  }
+}

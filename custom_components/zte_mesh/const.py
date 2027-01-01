@@ -1,0 +1,14 @@
+from datetime import timedelta
+
+DOMAIN = "zte_mesh"
+CONF_API = "api"
+CONF_SCHEME = "scheme"
+CONF_FINGERPRINT = "fingerprint"
+CONF_TRACKING = "tracking"
+CONF_DEVICES = "devices"
+CONF_NODE_NAMES = "node_names"
+
+SCAN_INTERVAL = timedelta(seconds=30)
+CONSIDER_HOME = timedelta(minutes=3)
+BUSY_RETRY_SECONDS = 120
+IN_USE_GRACE = timedelta(minutes=30)

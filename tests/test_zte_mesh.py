@@ -1,0 +1,385 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from custom_components.zte_mesh import config_flow, panel, ubus
+from custom_components.zte_mesh.const import DOMAIN
+from custom_components.zte_mesh.errors import (
+    ZteAuthError,
+    ZteBusyError,
+    ZteCertificateError,
+    ZteError,
+    ZteInUse,
+    ZteUnsupported,
+)
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import entity_registry as er
+
+AP, AP2, CTRL = "02:00:00:00:00:a1", "02:00:00:00:00:a2", "02:00:00:00:00:c0"
+PHONE, PLUG, MAC6, SRV, NOIP = (f"02:00:00:00:01:0{i}" for i in range(1, 6))
+SECRET = "s3cret-pass"
+PANEL_HOST, UBUS_HOST = "10.0.0.8", "10.0.0.254"
+
+
+@pytest.fixture(autouse=True)
+def _custom(enable_custom_integrations):
+    return
+
+
+class World:
+    def __init__(self):
+        self.ap_error = self.router_error = None
+        self.mode = "agent"
+        self.ap_listed = True
+        self.missing = set()
+        self.received = 1_000_000_000
+        self.wifi = {PHONE: (AP, "Agent_5G"), PLUG: (AP2, "Agent_2.4G")}
+        self.logouts = 0
+        self.fingerprint = "aa" * 32
+
+    async def ap_read(self, tag, variant=None):
+        if self.ap_error:
+            raise self.ap_error
+        if tag in self.missing:
+            raise ZteUnsupported(tag)
+        if tag == "topo":
+            return {"code": 0, **{
+                "GetALLAP": {"apData": {"MGET_INST_NUM": 2,
+                    "1": {"MacAddr": AP, "DeviceName": "main", "role": "controller"},
+                    "2": {"MacAddr": AP2, "DeviceName": "", "role": "agent"}}},
+                "GetALLClients": {"clientsData": {"MGET_INST_NUM": 2,
+                    "1": {"MacAddr": PHONE, "HostName": "phone", "IpAddr": "10.0.0.1",
+                          "AccessType": "2", "Mlo": "0", "Rssi": "-51", "parentType": "controller"},
+                    "2": {"MacAddr": PLUG, "HostName": "", "IpAddr": "10.0.0.2",
+                          "AccessType": "1", "Mlo": "0", "Rssi": "-70", "parentType": "agent"}}},
+            }[variant]}
+        return {"code": 0, "data": {
+            "homepage": {"wanData": {"WANStatus": "Connected"},
+                         "meshData": {"CurrentWorkMode": self.mode},
+                         "devData": {"ModelName": "Z3460", "SerialNumber": "SN1"}},
+            "wlanstatus": {"ssidData": [
+                {"Band": " (5GHz)", "Enable": "1", "ESSID": "home", "Bssid": "02:00:00:00:02:01"},
+                {"Band": " (5GHz)", "Enable": "1", "ESSID": "guest", "Bssid": "02:00:00:00:02:02"},
+                {"Band": " (2.4GHz)", "Enable": "1", "ESSID": "home", "Bssid": "02:00:00:00:02:03"},
+                {"Band": " (2.4GHz)", "Enable": "0", "ESSID": "SSID2", "Bssid": "02:00:00:00:02:04"},
+                {"Band": " (6GHz)", "Enable": "1", "ESSID": "home", "Bssid": "02:00:00:00:02:05"}],
+                "basicData": [
+                {"Band": " (2.4GHz)", "ChannelInUsed": "6", "RealRF": "1"},
+                {"Band": " (5GHz)", "ChannelInUsed": "48", "RealRF": "1"},
+                {"Band": " (6GHz)", "ChannelInUsed": "5", "RealRF": "0"}]},
+            "ethinterface": {"Status": "Up", "LinkSpeed": "2500", "MACAddress": AP,
+                             "BytesReceived": str(self.received), "BytesSent": "5"},
+            "accessdev": [{"MACAddress": PHONE, "IPAddress": "0.0.0.0", "HostName": ""},
+                          {"MACAddress": MAC6, "IPAddress": "10.0.0.3", "HostName": ""}],
+        }[tag]}
+
+    async def router_read(self, obj, method, args=None):
+        if self.router_error:
+            raise self.router_error
+        if method == "get_agent_list":
+            return {"agent_info_list": [
+                {"agent_mac": CTRL.upper(), "up_mac": "None", "model_name": "MC7523"},
+                {"agent_mac": AP.upper(), "up_mac": CTRL.upper(), "model_name": "Z3460 "},
+                {"agent_mac": AP2.upper(), "up_mac": CTRL.upper(), "model_name": "Z3460 ",
+                 "sta_2g": f"{PLUG.upper()},{NOIP.upper()}", "sta_5g": ""}]}
+        if method == "router_get_user_list_num":
+            return {"access_total_num": 70}
+        if method == "router_wireless_access_list":
+            if args["start_id"] > 1:
+                return {}
+            return {"wireless_access_list_info": [
+                {"mac_address": m.upper(), "ip_address": "10.0.0.1", "hostname": "--",
+                 "interface_type": t, "up_mac_address": a.upper(), "access_time": "2027-01-01 10:00:00"}
+                for m, (a, t) in self.wifi.items()]}
+        return {"lan_access_list_info": [
+            {"mac_address": m.upper(), "ip_address": ip, "hostname": h, "interface_type": "Ethernet"}
+            for m, ip, h in ((AP, "10.0.0.8", "downstairs"), (AP2, "10.0.0.9", "--"),
+                             (MAC6, "10.0.0.3", "laptop"), (SRV, "10.0.0.4", "server"))
+            if self.ap_listed or m not in (AP, AP2)]}
+
+
+@pytest.fixture
+def world():
+    w = World()
+
+    async def panel_probe(self):
+        if PANEL_HOST not in self._url:
+            raise ZteUnsupported("x")
+        return {"WEBTitle": "Z3460", "SoftwareVer": "V3"}
+
+    async def ubus_probe(self):
+        if self._url != f"http://{UBUS_HOST}":
+            raise ZteUnsupported("x")
+        return {}
+
+    async def fingerprint(hass, host):
+        if host == UBUS_HOST:
+            raise ZteError("refused")
+        return w.fingerprint
+
+    async def out(self):
+        w.logouts += 1
+
+    with (
+        patch.object(config_flow, "read_fingerprint", fingerprint),
+        patch.object(panel.PanelClient, "probe", panel_probe),
+        patch.object(panel.PanelClient, "read", lambda self, *a: w.ap_read(*a)),
+        patch.object(panel.PanelClient, "logout", out),
+        patch.object(ubus.UbusClient, "probe", ubus_probe),
+        patch.object(ubus.UbusClient, "read", lambda self, *a: w.router_read(*a)),
+        patch.object(ubus.UbusClient, "logout", out),
+    ):
+        yield w
+
+
+async def start(hass, host):
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    return await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"host": host, "password": SECRET}
+    )
+
+
+async def add_ap(hass):
+    result = await start(hass, f"https://{PANEL_HOST}/")
+    assert result["type"] == "create_entry", result
+    await hass.async_block_till_done()
+    return result["result"]
+
+
+async def add_tracking(hass, devices, host=f"http://{UBUS_HOST}"):
+    result = await start(hass, host)
+    assert result["step_id"] == "devices", result
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"devices": devices})
+    assert result["type"] == "create_entry", result
+    await hass.async_block_till_done()
+    return result["result"]
+
+
+async def tick(hass, freezer, seconds=31):
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def by_id(hass, platform, unique_id):
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, unique_id)
+    assert entity_id, unique_id
+    return hass.states.get(entity_id)
+
+
+async def test_access_point(hass, world, freezer):
+    entry = await add_ap(hass)
+    assert entry.unique_id == AP
+    assert entry.data["host"] == PANEL_HOST and entry.data["scheme"] == "https"
+    assert not entry.supports_options
+    assert by_id(hass, "sensor", f"{AP}_clients").state == "2"
+    assert by_id(hass, "sensor", f"{AP}_channel_2.4 GHz").state == "6"
+    assert by_id(hass, "sensor", f"{AP}_channel_6 GHz").state == "unknown"
+    assert by_id(hass, "binary_sensor", f"{AP}_radio_6 GHz").state == "off"
+    assert by_id(hass, "binary_sensor", f"{AP}_uplink").state == "on"
+    network = by_id(hass, "sensor", f"{AP}_network_2.4 GHz")
+    assert (network.state, network.attributes["bssid"]) == ("home", "02:00:00:00:02:03")
+    assert by_id(hass, "sensor", f"{AP}_network_5 GHz").state == "home, guest"
+    assert by_id(hass, "sensor", f"{AP}_network_6 GHz").state == "unknown"
+    assert by_id(hass, "sensor", f"{AP}_received_rate").state == "unknown"
+    world.received += 31_000_000  # 1 MB/s for 31 s = 8 Mbit/s
+    await tick(hass, freezer)
+    assert float(by_id(hass, "sensor", f"{AP}_received_rate").state) == pytest.approx(8, abs=0.3)
+    world.received = 0  # counters restarted
+    await tick(hass, freezer)
+    assert by_id(hass, "sensor", f"{AP}_received_rate").state == "unknown"
+
+
+async def test_presence(hass, world, freezer):
+    await add_ap(hass)
+    await add_tracking(hass, [PHONE, MAC6])
+    phone = by_id(hass, "device_tracker", f"{CTRL}_{PHONE}")
+    assert (phone.state, phone.attributes["access_point"], phone.attributes["band"]) == ("home", "downstairs", "5 GHz")
+    laptop = by_id(hass, "device_tracker", f"{CTRL}_{MAC6}")
+    assert (laptop.state, laptop.attributes["access_point"], laptop.attributes["band"]) == ("home", "downstairs", "6 GHz / LAN")
+    assert laptop.name == "laptop"
+    assert by_id(hass, "sensor", f"{CTRL}_clients").state == "5"
+    assert by_id(hass, "sensor", f"{CTRL}_node_{AP}").state == "2"
+    assert by_id(hass, "sensor", f"{CTRL}_node_{AP2}").state == "2"
+
+    world.wifi[PHONE] = (AP2, "Agent_2.4G")  # roams upstairs
+    await tick(hass, freezer)
+    assert by_id(hass, "device_tracker", f"{CTRL}_{PHONE}").attributes["access_point"] == "Z3460 00:a2"
+
+    del world.wifi[PHONE]
+    await tick(hass, freezer)
+    assert by_id(hass, "device_tracker", f"{CTRL}_{PHONE}").state == "home"  # grace period
+    for _ in range(6):
+        await tick(hass, freezer)
+    assert by_id(hass, "device_tracker", f"{CTRL}_{PHONE}").state == "not_home"
+
+    world.router_error = ZteError("down")  # an outage is not an absence
+    await tick(hass, freezer)
+    assert by_id(hass, "device_tracker", f"{CTRL}_{MAC6}").state == "unavailable"
+
+
+async def test_options_add_and_remove(hass, world):
+    entry = await add_tracking(hass, [PHONE])
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(flow["flow_id"], {"devices": [SRV]})
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    assert registry.async_get_entity_id("device_tracker", DOMAIN, f"{CTRL}_{PHONE}") is None
+    assert by_id(hass, "device_tracker", f"{CTRL}_{SRV}").name == "server"
+
+
+@pytest.mark.parametrize(("error", "shown"), [
+    (ZteAuthError("x"), "invalid_auth"), (ZteBusyError("x"), "busy"), (ZteError("x"), "cannot_connect")])
+async def test_setup_errors(hass, world, error, shown):
+    world.ap_error = error
+    result = await start(hass, PANEL_HOST)
+    assert result["errors"] == {"base": shown}
+    assert world.logouts == 1
+
+
+async def test_wrong_password_stops_polling(hass, world, freezer):
+    entry = await add_tracking(hass, [PHONE])
+    calls = 0
+
+    async def reject(*_):
+        nonlocal calls
+        calls += 1
+        raise ZteAuthError("x")
+
+    world.router_read = reject
+    for _ in range(5):
+        await tick(hass, freezer)
+    assert calls == 1  # no repeated logins that would lock the router
+    assert [f["context"]["source"] for f in hass.config_entries.flow.async_progress()] == ["reauth"]
+    del world.router_read
+    flow = hass.config_entries.flow.async_progress()[0]
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], {"password": "new"})
+    await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful" and entry.data["password"] == "new"
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_unload_logs_out(hass, world):
+    entry = await add_ap(hass)
+    before = world.logouts
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert world.logouts == before + 1
+
+
+async def test_http_needs_consent(hass, world):
+    result = await start(hass, UBUS_HOST)
+    assert result["errors"] == {"base": "http_only"}
+    entry = await add_tracking(hass, [])
+    assert (entry.data["api"], entry.data["scheme"]) == ("ubus", "http")
+
+
+async def test_unknown_device(hass, world):
+    result = await start(hass, "10.0.0.99")
+    assert result["errors"] == {"base": "unsupported"}
+    assert world.logouts == 0
+
+
+async def test_panel_as_controller(hass, world):
+    world.mode = "controller_router"
+    await add_tracking(hass, [PHONE, PLUG], PANEL_HOST)
+    phone = by_id(hass, "device_tracker", f"{AP}_{PHONE}")
+    assert phone.state == "home"
+    assert [phone.attributes[k] for k in ("access_point", "band", "rssi")] == ["main", "5 GHz", -51]
+    plug = by_id(hass, "device_tracker", f"{AP}_{PLUG}")
+    assert plug.attributes["access_point"] == "ZTE 00:a2"
+    assert by_id(hass, "sensor", f"{AP}_node_{AP}").state == "1"
+
+
+async def test_panel_without_optional_reads(hass, world):
+    world.missing = {"wlanstatus", "ethinterface"}
+    entry = await add_ap(hass)
+    assert entry.unique_id == "SN1"
+    assert by_id(hass, "sensor", "SN1_clients").state == "2"
+    registry = er.async_get(hass)
+    assert registry.async_get_entity_id("sensor", DOMAIN, "SN1_received_rate") is None
+
+
+async def test_writes_are_refused(hass):
+    with pytest.raises(ValueError):
+        await panel.PanelClient(None, "https://h", "", "").read("reboot")
+    with pytest.raises(ValueError):
+        await ubus.UbusClient(None, "https://h", "", "").read("zwrt_wlan", "set")
+
+
+def test_panel_encryption():
+    token = "123456789012"
+    assert panel.decrypt_data(
+        panel.encrypt_value('{"a": "ż"}', token, token[::-1]), token
+    ) == {"a": "ż"}
+
+
+async def test_password_is_not_exposed(hass, world, freezer, caplog):
+    caplog.set_level("DEBUG")
+    world.ap_error = ZteAuthError("e_invalid_user_pwd")
+    result = await start(hass, PANEL_HOST)
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert SECRET not in str(result["data_schema"].schema) and SECRET not in str(
+        [key.description for key in result["data_schema"].schema]
+    )
+    world.ap_error = None
+    await add_ap(hass)
+    world.ap_error = ZteError("down")
+    await tick(hass, freezer)
+    assert SECRET not in caplog.text
+
+
+async def test_changed_certificate_needs_consent(hass, world, freezer):
+    entry = await add_ap(hass)
+    assert entry.data["fingerprint"] == "aa" * 32
+    world.ap_error, world.fingerprint = ZteCertificateError("x"), "bb" * 32
+    await tick(hass, freezer)
+    flow = hass.config_entries.flow.async_progress()[0]
+    assert flow["step_id"] == "certificate"
+    assert entry.data["fingerprint"] == "aa" * 32
+    world.ap_error = None
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], {"password": "new"})
+    await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    assert entry.data["fingerprint"] == "bb" * 32
+
+
+async def test_data_is_kept_while_panel_is_in_use(hass, world, freezer):
+    await add_ap(hass)
+    await add_tracking(hass, [MAC6])
+    world.ap_error = ZteInUse("e_exceed_max_user_preempt")
+    for _ in range(10):
+        await tick(hass, freezer)
+    assert by_id(hass, "binary_sensor", f"{AP}_in_use").state == "on"
+    assert by_id(hass, "sensor", f"{AP}_clients").state == "2"
+    assert by_id(hass, "sensor", f"{AP}_received_rate").state == "unknown"
+    assert by_id(hass, "device_tracker", f"{CTRL}_{MAC6}").attributes["access_point"] == "downstairs"
+    world.ap_error = None
+    await tick(hass, freezer)
+    assert by_id(hass, "binary_sensor", f"{AP}_in_use").state == "off"
+    world.ap_error = ZteInUse("x")
+    await tick(hass, freezer, 31 * 60)
+    assert by_id(hass, "sensor", f"{AP}_clients").state == "unavailable"
+
+
+async def test_presence_is_frozen_while_panel_is_in_use(hass, world, freezer):
+    world.mode = "controller_router"
+    await add_tracking(hass, [PHONE], PANEL_HOST)
+    world.ap_error = ZteInUse("x")
+    for _ in range(10):
+        await tick(hass, freezer)
+    assert by_id(hass, "device_tracker", f"{AP}_{PHONE}").state == "home"
+
+
+async def test_node_names_are_remembered(hass, world, freezer):
+    world.ap_listed = False
+    await add_tracking(hass, [PHONE])
+    tracker = f"{CTRL}_{PHONE}"
+    assert by_id(hass, "device_tracker", tracker).attributes["access_point"] == "Z3460 00:a1"
+    world.ap_listed = True
+    await tick(hass, freezer)
+    world.ap_listed = False
+    await tick(hass, freezer)
+    assert by_id(hass, "device_tracker", tracker).attributes["access_point"] == "downstairs"
+    assert "downstairs" in by_id(hass, "sensor", f"{CTRL}_node_{AP}").name

@@ -1,0 +1,105 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Access point lub router ZTE",
+        "description": "Typ urządzenia zostanie wykryty. W sieci mesh dodaj też urządzenie główne, bo tylko ono zna wszystkich klientów. Uwaga: część urządzeń blokuje logowanie po kilku błędnych hasłach.",
+        "data": {
+          "host": "Adres IP",
+          "username": "Użytkownik",
+          "password": "Hasło"
+        },
+        "data_description": {
+          "username": "Pomijany, gdy urządzenie wymaga tylko hasła."
+        }
+      },
+      "devices": {
+        "title": "Śledzone urządzenia",
+        "description": "Zaznacz urządzenia, dla których ma powstać encja obecności. Listę można później zmienić w opcjach.",
+        "data": {
+          "devices": "Urządzenia"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Zaloguj ponownie",
+        "description": "Urządzenie {host} odrzuciło hasło.",
+        "data": {
+          "password": "Hasło"
+        }
+      },
+      "certificate": {
+        "title": "Certyfikat się zmienił",
+        "description": "Urządzenie {host} ma inny certyfikat niż przy dodaniu. Po aktualizacji firmware lub resecie to normalne. W innym przypadku ktoś w sieci może się pod nie podszywać, więc nie podawaj hasła.\n\nNowy odcisk SHA-256: `{fingerprint}`\n\nPodanie hasła zatwierdza nowy certyfikat.",
+        "data": {
+          "password": "Hasło"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Zły użytkownik lub hasło",
+      "busy": "Logowanie chwilowo niemożliwe: ktoś jest zalogowany w panelu albo logowanie jest zablokowane",
+      "cannot_connect": "Brak połączenia z urządzeniem",
+      "unsupported": "Urządzenie odpowiada, ale jego API nie jest obsługiwane",
+      "http_only": "Urządzenie działa tylko po nieszyfrowanym HTTP. Jeśli to akceptujesz, wpisz adres z http:// na początku",
+      "certificate_changed": "Certyfikat urządzenia się zmienił"
+    },
+    "abort": {
+      "already_configured": "To urządzenie jest już dodane",
+      "reauth_successful": "Zapisano nowe hasło",
+      "wrong_device": "Pod tym adresem jest inne urządzenie"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Śledzone urządzenia",
+        "description": "Zaznacz urządzenia, dla których ma powstać encja obecności. Listę można później zmienić w opcjach.",
+        "data": {
+          "devices": "Urządzenia"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "clients": {
+        "name": "Podłączone urządzenia"
+      },
+      "node_clients": {
+        "name": "Urządzenia: {node}"
+      },
+      "channel": {
+        "name": "Kanał {band}"
+      },
+      "received_rate": {
+        "name": "Pobieranie"
+      },
+      "sent_rate": {
+        "name": "Wysyłanie"
+      },
+      "received": {
+        "name": "Pobrane dane"
+      },
+      "sent": {
+        "name": "Wysłane dane"
+      },
+      "link_speed": {
+        "name": "Szybkość łącza kablowego"
+      },
+      "network": {
+        "name": "Sieć {band}"
+      }
+    },
+    "binary_sensor": {
+      "uplink": {
+        "name": "Połączenie z siecią"
+      },
+      "radio": {
+        "name": "Wi-Fi {band}"
+      },
+      "in_use": {
+        "name": "Dane wstrzymane (panel w użyciu)"
+      }
+    }
+  }
+}

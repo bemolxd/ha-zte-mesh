@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from typing import Any
+
+import aiohttp
+
+from .errors import ZteAuthError, ZteBusyError, ZteError, ZteSessionExpired, ZteUnsupported
+from .model import DeviceDetails, Snapshot, parse_ubus
+from .transport import TIMEOUT, ssl_option, transport_error
+
+NO_SESSION = "0" * 32
+ACCESS_DENIED = -32002
+PAGE_SIZE = 64
+# The router locks logins after 5 wrong passwords.
+MIN_ATTEMPTS_LEFT = 3
+
+ROUTER_API = "zwrt_router.api"
+READ_CALLS = frozenset(
+    {
+        ("zwrt_wlan", "get_agent_list"),
+        (ROUTER_API, "router_get_user_list_num"),
+        (ROUTER_API, "router_wireless_access_list"),
+        (ROUTER_API, "router_lan_access_list"),
+    }
+)
+SESSION_CALLS = frozenset(
+    {("zwrt_web", "web_login_info"), ("zwrt_web", "web_login"), ("zwrt_web", "web_logout")}
+)
+
+
+def hash_password(password: str, salt: str) -> str:
+    first = hashlib.sha256(password.encode()).hexdigest().upper()
+    return hashlib.sha256((first + salt).encode()).hexdigest().upper()
+
+
+class UbusClient:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        url: str,
+        username: str,
+        password: str,
+        fingerprint: str | None = None,
+    ) -> None:
+        self._session = session
+        self._ssl = ssl_option(fingerprint)
+        self._url = url
+        self._host = url.split("://", 1)[1]
+        self._password = password
+        self._sid = NO_SESSION
+        self._id = 0
+        self._lock = asyncio.Lock()
+
+    async def _call(
+        self, obj: str, method: str, args: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        if (obj, method) not in READ_CALLS | SESSION_CALLS:
+            raise ValueError(f"not a read-only call: {obj} {method}")
+        self._id += 1
+        payload = [
+            {
+                "jsonrpc": "2.0",
+                "id": self._id,
+                "method": "call",
+                "params": [self._sid, obj, method, args or {}],
+            }
+        ]
+        headers = {
+            "Content-Type": "application/json",
+            "Z-Mode": "0",
+            "Z-Tag": method,
+            "Origin": self._url,
+            "Referer": f"{self._url}/",
+        }
+        try:
+            async with self._session.post(
+                f"{self._url}/ubus/",
+                data=json.dumps(payload),
+                headers=headers,
+                timeout=TIMEOUT,
+                ssl=self._ssl,
+                allow_redirects=False,
+            ) as resp:
+                if resp.status != 200:
+                    raise ZteUnsupported(f"{method}: HTTP {resp.status}")
+                raw = await resp.text(errors="replace")
+            answer = json.loads(raw, strict=False)[0]
+            error, result = answer.get("error"), answer.get("result") or [None]
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise transport_error(method, err) from err
+        except (ValueError, LookupError, TypeError, AttributeError) as err:
+            raise ZteUnsupported(f"{method}: unexpected response") from err
+        if error:
+            if error.get("code") == ACCESS_DENIED:
+                raise ZteSessionExpired(method)
+            raise ZteUnsupported(f"{method}: error {error.get('code')}")
+        if result[0] != 0:
+            raise ZteUnsupported(f"{method}: ubus status {result[0]}")
+        return result[1] if len(result) > 1 else {}
+
+    async def probe(self) -> dict[str, Any]:
+        async with self._lock:
+            info = await self._call("zwrt_web", "web_login_info")
+        if not info.get("zte_web_sault"):
+            raise ZteUnsupported("no login salt")
+        return info
+
+    async def _login(self) -> None:
+        self._sid = NO_SESSION
+        info = await self._call("zwrt_web", "web_login_info")
+        left = info.get("login_fail_num")
+        if left not in (None, "") and int(left) < MIN_ATTEMPTS_LEFT:
+            raise ZteBusyError(
+                f"only {left} login attempts left, lock {info.get('login_fail_lock_lefttime')} s"
+            )
+        answer = await self._call(
+            "zwrt_web",
+            "web_login",
+            {"password": hash_password(self._password, info.get("zte_web_sault") or "")},
+        )
+        if str(answer.get("result")) != "0" or not answer.get("ubus_rpc_session"):
+            raise ZteAuthError(f"login result {answer.get('result')}")
+        self._sid = answer["ubus_rpc_session"]
+
+    async def logout(self) -> None:
+        async with self._lock:
+            if self._sid != NO_SESSION:
+                try:
+                    await self._call("zwrt_web", "web_logout")
+                finally:
+                    self._sid = NO_SESSION
+
+    async def read(
+        self, obj: str, method: str, args: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        if (obj, method) not in READ_CALLS:
+            raise ValueError(f"not a read-only call: {obj} {method}")
+        async with self._lock:
+            if self._sid != NO_SESSION:
+                try:
+                    return await self._call(obj, method, args)
+                except ZteSessionExpired:
+                    pass
+            await self._login()
+            return await self._call(obj, method, args)
+
+    async def _agents(self) -> dict[str, Any]:
+        try:
+            return await self.read("zwrt_wlan", "get_agent_list")
+        except ZteUnsupported:
+            return {}
+
+    async def details(self) -> DeviceDetails:
+        nodes = parse_ubus(await self._agents(), [], []).nodes.values()
+        controller = next((node for node in nodes if node.controller), None)
+        return DeviceDetails(
+            id=controller.mac if controller else self._host,
+            model=controller.model if controller else "ZTE",
+            tracking=True,
+        )
+
+    async def snapshot(self) -> Snapshot:
+        agents = await self._agents()
+        count = (await self.read(ROUTER_API, "router_get_user_list_num")).get("access_total_num")
+        wireless: list[dict[str, Any]] = []
+        for start in range(1, int(count or 0) + 1, PAGE_SIZE):
+            page = await self.read(
+                ROUTER_API,
+                "router_wireless_access_list",
+                {"start_id": start, "end_id": start + PAGE_SIZE - 1},
+            )
+            wireless += page.get("wireless_access_list_info") or []
+        lan = await self.read(ROUTER_API, "router_lan_access_list")
+        return parse_ubus(agents, wireless, lan.get("lan_access_list_info") or [])

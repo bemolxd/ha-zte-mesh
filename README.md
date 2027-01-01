@@ -1,0 +1,78 @@
+# ZTE Mesh for Home Assistant
+
+Local, read-only integration for ZTE access points and routers. It shows which devices are connected, which access point they use, and the state of the access point itself. No cloud, and no settings are ever changed.
+
+## Features
+
+- **Presence**: a `device_tracker` for each device you pick, with the access point, band and IP address as attributes.
+- **Connected devices**: number and list for the whole network and for each mesh node.
+- **Access point**: download and upload rate, wired link speed, uplink state, channel, on/off state, network name (SSID) and BSSID of each band.
+
+## Supported devices
+
+The type is detected from the address.
+
+| API | Used by | Tested on |
+| --- | --- | --- |
+| `panel` | access points with the newer web panel (`/?_type=vpData&_tag=...`) | Z3460, firmware V3.0.0P1, as a mesh agent |
+| `ubus` | routers with `zwrt_*` calls under `/ubus/` | MC7523 |
+
+Other models with the same web panel may work but have not been tested. The same goes for an access point that is the main device of the mesh: that mode follows the panel's own code and was only tested with simulated answers.
+
+## Installation
+
+**HACS**: add this repository as a custom repository of type *Integration*, install *ZTE Mesh* and restart Home Assistant.
+
+**Manually**: copy `custom_components/zte_mesh` to `custom_components` in your configuration folder and restart Home Assistant.
+
+Then open *Settings → Devices & services → Add integration → ZTE Mesh* and enter the address and the panel login.
+
+In a mesh, add the main device as well as the access points. Only the main device knows every client. The access points add their own parameters and the 6 GHz clients, which the router reports as wired.
+
+Devices to track are picked while adding the main device. To change them later, open *Configure* on its entry.
+
+## Automation example
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: device_tracker.my_phone
+    attribute: access_point
+    to: Upstairs
+actions:
+  - action: light.turn_on
+    target:
+      entity_id: light.upstairs
+```
+
+## Good to know
+
+- Data is read every 30 seconds. A device becomes `not_home` 3 minutes after it disappears from the lists.
+- When the router cannot be reached, trackers become `unavailable`, not `not_home`.
+- The panel of an access point allows one user at a time. While you are logged in there, the last data is kept for up to 30 minutes and *Data paused* turns on. Log out when you are done, and polling resumes within 30 seconds. When you log in, the panel may ask whether to disconnect the other user: that is Home Assistant, and it is safe to confirm.
+- Turn off MAC address rotation for your home Wi-Fi on tracked phones.
+- Signal strength per device is only available from an access point that is the main device of the mesh.
+- Some devices lock logins after a few wrong passwords. After a rejected password the integration stops polling and asks for a new one.
+
+## Security
+
+- The password is sent only to the device, hashed the way its own panel does it, and never written to logs.
+- HTTPS is the default. Plain HTTP is used only if you enter the address with `http://`.
+- The devices use self-signed certificates, so the certificate seen during setup is pinned. If it changes, polling stops and Home Assistant asks you to confirm the new one. Some models ship the same certificate on every unit, which makes the pin weaker there.
+- Redirects are not followed, and only a fixed list of read requests plus login and logout can be sent.
+- Home Assistant keeps the credentials of all integrations unencrypted in `.storage/core.config_entries`. Protect access to that folder and use encrypted backups.
+
+## Development
+
+Python 3.14 is required.
+
+```bash
+pip install -r requirements_test.txt
+pytest
+```
+
+## License
+
+[MIT](LICENSE). The license does not cover the ZTE logo.
+
+This project is not affiliated with ZTE. The ZTE logo is a trademark of its owner and is used only to identify the supported devices.

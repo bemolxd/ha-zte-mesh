@@ -1,0 +1,29 @@
+from __future__ import annotations
+
+from homeassistant.const import CONF_HOST
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import CONF_SCHEME, DOMAIN
+from .coordinator import ZteCoordinator
+from .model import to_mac
+
+
+class ZteEntity(CoordinatorEntity[ZteCoordinator]):
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: ZteCoordinator, key: str) -> None:
+        super().__init__(coordinator)
+        entry, details = coordinator.config_entry, coordinator.details
+        mac = to_mac(entry.unique_id)
+        self._attr_unique_id = f"{entry.unique_id}_{key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.unique_id)},
+            connections={(CONNECTION_NETWORK_MAC, mac)} if mac else set(),
+            manufacturer="ZTE",
+            model=details.model,
+            name=entry.title,
+            sw_version=details.sw_version,
+            hw_version=details.hw_version,
+            configuration_url=f"{entry.data[CONF_SCHEME]}://{entry.data[CONF_HOST]}/",
+        )
