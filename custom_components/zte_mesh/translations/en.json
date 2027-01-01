@@ -160,6 +160,9 @@
           "weekly": "Weekly",
           "interval": "Every few days"
         }
+      },
+      "access_point": {
+        "name": "Access point"
       }
     },
     "binary_sensor": {
@@ -195,7 +198,7 @@
     },
     "switch": {
       "internet": {
-        "name": "Internet: {device}"
+        "name": "Internet"
       },
       "lights": {
         "name": "Status lights"

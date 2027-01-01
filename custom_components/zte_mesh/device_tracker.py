@@ -31,11 +31,14 @@ async def async_setup_entry(
 
 
 class DeviceTracker(CoordinatorEntity[ZteCoordinator], ScannerEntity):
+    _attr_has_entity_name = True
+    _attr_name = None
+
     def __init__(self, coordinator: ZteCoordinator, mac: str, name: str) -> None:
         super().__init__(coordinator)
         self._mac = mac
+        self._device_name = name
         self._attr_mac_address = mac
-        self._attr_name = name
 
     @property
     def unique_id(self) -> str:
@@ -59,7 +62,8 @@ class DeviceTracker(CoordinatorEntity[ZteCoordinator], ScannerEntity):
 
     @property
     def hostname(self) -> str | None:
-        return self._client.hostname if self._client else None
+        # Home Assistant names the device after this, or after the MAC address when it is empty.
+        return (self._client.hostname if self._client else None) or self._device_name
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

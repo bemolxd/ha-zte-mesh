@@ -354,6 +354,7 @@ def add_agent_clients(data: Snapshot, agents: dict[str, dict[str, Client]]) -> S
                     known,
                     ap_mac=ap_mac,
                     band=BAND_UNREPORTED,
+                    ip=known.ip or seen.ip,
                     hostname=known.hostname or seen.hostname,
                 )
     return replace(data, clients=clients)
