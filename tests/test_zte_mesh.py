@@ -886,9 +886,11 @@ async def test_new_address_is_followed(hass, world, freezer, scheme, broken, fol
     hass.config_entries.async_update_entry(
         entry, title="Attic (10.0.0.7)", data={**entry.data, "host": "10.0.0.7", "scheme": scheme})
     world.ap_error = ZteError("down") if broken else None
-    await tick(hass, freezer)
+    for _ in range(2):  # the order of the two reads is random
+        await tick(hass, freezer)
     world.ap_error = None
-    await tick(hass, freezer)
+    for _ in range(2):
+        await tick(hass, freezer)
     assert entry.state is ConfigEntryState.LOADED
     host = PANEL_HOST if followed else "10.0.0.7"
     assert (entry.data["host"], entry.title) == (host, f"Attic ({host})")
