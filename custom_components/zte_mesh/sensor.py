@@ -122,6 +122,12 @@ STATUS_SENSORS = (
         for key in ("cpu", "memory")
     ),
 )
+SCHEDULE_SENSOR = SensorEntityDescription(
+    key="restart_schedule",
+    device_class=SensorDeviceClass.ENUM,
+    options=["off", "weekly", "interval"],
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
 STARTED_SENSORS = tuple(
     SensorEntityDescription(
         key=key,
@@ -154,6 +160,11 @@ async def async_setup_entry(
             *(
                 StartedSensor(coordinator, description)
                 for description in STARTED_SENSORS
+                if description.key in coordinator.data.status
+            ),
+            *(
+                ScheduleSensor(coordinator, description)
+                for description in (SCHEDULE_SENSOR,)
                 if description.key in coordinator.data.status
             ),
             *(ChannelSensor(coordinator, band) for band in coordinator.data.radios),
@@ -193,6 +204,15 @@ class StatusSensor(ZteEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         return self.coordinator.data.status.get(self.entity_description.key)
+
+
+class ScheduleSensor(StatusSensor):
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        status = self.coordinator.data.status
+        return {
+            key: status.get(f"restart_{key}") for key in ("interval_days", "time", "window_hours")
+        }
 
 
 class StartedSensor(StatusSensor):

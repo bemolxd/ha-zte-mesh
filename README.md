@@ -7,8 +7,8 @@ Local integration for ZTE access points and routers. It shows which devices are 
 - **Presence**: a `device_tracker` for each device you pick, with the access point, band and IP address as attributes.
 - **Connected devices**: number and list for the whole network and for each mesh node.
 - **Access point**: download and upload rate, wired link speed, uplink state, channel, on/off state, network name (SSID) and BSSID of each band.
-- **Router** (`ubus`): mobile network, operator, LTE and 5G signal and bands, internet connection, download and upload rate, data used this month, data limit, unread text messages, firmware update, CPU and memory usage.
-- **Controls** (`ubus`, off by default): restart buttons for the router and each access point, and a switch for each tracked device that cuts it off the internet. Turn them on under *Configure*.
+- **Router** (`ubus`): mobile network, operator, LTE and 5G signal and bands, internet connection, download and upload rate, data used this month, data limit, unread text messages, firmware update, restart schedule, CPU and memory usage.
+- **Controls** (`ubus`, off by default): restart buttons for the router and each access point, a switch for each tracked device that cuts it off the internet, the status lights and the traffic priority. Turn them on under *Configure*.
 
 ## Supported devices
 
@@ -36,6 +36,15 @@ Then open *Settings → Devices & services → Add integration → ZTE Mesh* and
 In a mesh, add the main device as well as the access points. Only the main device knows every client. The access points add their own parameters and the 6 GHz clients, which the router reports as wired.
 
 Devices to track are picked while adding the main device. To change them later, open *Configure* on its entry. Devices that are not connected at the moment are listed there when their name is known.
+
+## Dashboard cards
+
+Two cards come with the integration and need no extra resources. After installing or updating, reload the browser page, then pick them from the card list:
+
+- **ZTE Mesh: router**: signal, transfer, alerts and, when controls are allowed, traffic priority, lights and restart.
+- **ZTE Mesh: devices**: devices grouped by access point, with internet switches for the tracked ones.
+
+Both only need the router picked in the card settings.
 
 ## Automation example
 
@@ -68,7 +77,7 @@ actions:
 - The password is sent only to the device, hashed the way its own panel does it, and never written to logs.
 - HTTPS is the default. Plain HTTP is used only if you enter the address with `http://`.
 - The devices use self-signed certificates, so the certificate seen during setup is pinned. If it changes, polling stops and Home Assistant asks you to confirm the new one. Some models ship the same certificate on every unit, which makes the pin weaker there.
-- Redirects are not followed, and only a fixed list of read requests plus login and logout can be sent. The commands for restarts and internet access are added only when you allow controls.
+- Redirects are not followed, and only a fixed list of read requests plus login and logout can be sent. The commands that change something are added only when you allow controls.
 - Home Assistant keeps the credentials of all integrations unencrypted in `.storage/core.config_entries`. Protect access to that folder and use encrypted backups.
 
 ## Development

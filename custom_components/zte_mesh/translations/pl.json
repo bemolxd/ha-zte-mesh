@@ -56,10 +56,10 @@
         "description": "Zaznacz urządzenia, dla których ma powstać encja obecności. Te, których teraz nie ma w sieci, są na liście, jeśli znana jest ich nazwa.",
         "data": {
           "devices": "Urządzenia",
-          "controls": "Pozwól na sterowanie: restarty i dostęp do internetu"
+          "controls": "Pozwól na sterowanie: restarty, dostęp do internetu, diody i priorytet ruchu"
         },
         "data_description": {
-          "controls": "Dodaje przyciski restartu oraz przełącznik dla każdego śledzonego urządzenia, który odcina je od internetu. Sieć lokalna działa dalej na odciętym urządzeniu."
+          "controls": "Dodaje przyciski restartu, przełącznik dla każdego śledzonego urządzenia, który odcina je od internetu, przełącznik diod i wybór priorytetu ruchu. Sieć lokalna działa dalej na odciętym urządzeniu."
         }
       }
     }
@@ -152,6 +152,14 @@
       },
       "connected_time": {
         "name": "Połączony z internetem od"
+      },
+      "restart_schedule": {
+        "name": "Harmonogram restartu",
+        "state": {
+          "off": "Wyłączony",
+          "weekly": "Co tydzień",
+          "interval": "Co kilka dni"
+        }
       }
     },
     "binary_sensor": {
@@ -188,6 +196,22 @@
     "switch": {
       "internet": {
         "name": "Internet: {device}"
+      },
+      "lights": {
+        "name": "Diody"
+      }
+    },
+    "select": {
+      "priority": {
+        "name": "Priorytet ruchu",
+        "state": {
+          "ai": "AI",
+          "live": "Transmisja na żywo",
+          "meetings": "Media społecznościowe i spotkania",
+          "games": "Gry",
+          "video": "Filmy",
+          "balanced": "Równowaga"
+        }
       }
     }
   }

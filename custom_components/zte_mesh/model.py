@@ -227,6 +227,31 @@ NETWORK_TYPES = {"ENDC": "5G NSA", "NSA": "5G NSA", "LTE-NSA": "5G NSA", "SA": "
 UPDATE_STATES = {"1", "version_has_new_critical_software", "version_has_new_optional_software"}
 
 
+# "Nomal" is how the router spells it.
+PRIORITIES = {
+    "ai": "Ai_mode",
+    "live": "Live_mode",
+    "meetings": "Chat_mode",
+    "games": "Game_mode",
+    "video": "Video_mode",
+    "balanced": "Nomal_mode",
+}
+
+
+def _schedule(values: dict[str, Any]) -> dict[str, Any]:
+    if str(values.get("reboot_schedule_enable")) != "1":
+        return {"restart_schedule": "off"}
+    weekly = str(values.get("reboot_schedule_mode")) == "1"
+    part = "1" if weekly else "2"
+    hour, minute = (to_int(values.get(f"reboot_{key}{part}")) for key in ("hour", "min"))
+    return {
+        "restart_schedule": "weekly" if weekly else "interval",
+        "restart_interval_days": None if weekly else to_int(values.get("reboot_dod")),
+        "restart_time": None if hour is None else f"{hour:02}:{minute or 0:02}",
+        "restart_window_hours": to_int(values.get(f"reboot_timeframe_hours{part}")),
+    }
+
+
 def _signal(net: dict[str, Any], prefix: str, name: str) -> dict[str, float | None]:
     values = {key: to_float(net.get(f"{prefix}_{key}")) for key in ("rsrp", "rsrq", "snr", "rssi")}
     # Without a cell the router reports zeros or leftovers.
@@ -297,6 +322,13 @@ def parse_status(data: Snapshot, answers: dict[str, dict[str, Any]]) -> Snapshot
         status["update_version"] = to_text(update.get("dm_new_version")) if available else None
     if device := answers.get("get_device_info"):
         status |= _usage(device)
+    if lights := answers.get("get_ODU_switch_state"):
+        status["lights"] = str(lights.get("switch")) == "1"
+    if priority := answers.get("smart_qos"):
+        mode = (priority.get("values") or {}).get("mode")
+        status["priority"] = next((k for k, v in PRIORITIES.items() if v == mode), None)
+    if schedule := answers.get("reboot_schedule"):
+        status |= _schedule(schedule.get("values") or {})
     return replace(data, status=status)
 
 

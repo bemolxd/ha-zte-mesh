@@ -56,10 +56,10 @@
         "description": "Pick the devices that get a presence entity. Devices that are not connected right now are listed when their name is known.",
         "data": {
           "devices": "Devices",
-          "controls": "Allow controls: restarts and internet access"
+          "controls": "Allow controls: restarts, internet access, lights and traffic priority"
         },
         "data_description": {
-          "controls": "Adds restart buttons, and a switch for each tracked device that cuts it off the internet. Your local network keeps working for a device that is cut off."
+          "controls": "Adds restart buttons, a switch for each tracked device that cuts it off the internet, a switch for the status lights and the traffic priority. Your local network keeps working for a device that is cut off."
         }
       }
     }
@@ -152,6 +152,14 @@
       },
       "connected_time": {
         "name": "Online since"
+      },
+      "restart_schedule": {
+        "name": "Restart schedule",
+        "state": {
+          "off": "Off",
+          "weekly": "Weekly",
+          "interval": "Every few days"
+        }
       }
     },
     "binary_sensor": {
@@ -188,6 +196,22 @@
     "switch": {
       "internet": {
         "name": "Internet: {device}"
+      },
+      "lights": {
+        "name": "Status lights"
+      }
+    },
+    "select": {
+      "priority": {
+        "name": "Traffic priority",
+        "state": {
+          "ai": "AI",
+          "live": "Live streaming",
+          "meetings": "Social media and meetings",
+          "games": "Games",
+          "video": "Video",
+          "balanced": "Balanced"
+        }
       }
     }
   }

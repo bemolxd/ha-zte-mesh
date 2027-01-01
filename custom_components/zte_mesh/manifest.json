@@ -1,8 +1,14 @@
 {
   "domain": "zte_mesh",
   "name": "ZTE Mesh",
+  "after_dependencies": [
+    "frontend"
+  ],
   "codeowners": [],
   "config_flow": true,
+  "dependencies": [
+    "http"
+  ],
   "documentation": "https://github.com/bemolxd/ha-zte-mesh",
   "integration_type": "hub",
   "iot_class": "local_polling",
