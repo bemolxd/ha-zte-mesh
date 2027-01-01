@@ -45,9 +45,8 @@ async def async_setup_entry(
 ) -> None:
     coordinator = entry.runtime_data
     if coordinator.data.uplink is not None:
-        async_add_entities(
-            [UplinkSensor(coordinator, "uplink"), InUseSensor(coordinator, "in_use")]
-        )
+        async_add_entities([UplinkSensor(coordinator, "uplink")])
+    async_add_entities([InUseSensor(coordinator, "in_use")])
     async_add_entities(
         StatusSensor(coordinator, description)
         for description in STATUS_SENSORS

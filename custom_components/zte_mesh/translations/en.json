@@ -56,10 +56,10 @@
         "description": "Pick the devices that get a presence entity. Devices that are not connected right now are listed when their name is known.",
         "data": {
           "devices": "Devices",
-          "controls": "Allow restarting the router and access points"
+          "controls": "Allow controls: restarts and internet access"
         },
         "data_description": {
-          "controls": "Adds restart buttons. Each press cuts the network for a few minutes."
+          "controls": "Adds restart buttons, and a switch for each tracked device that cuts it off the internet. Your local network keeps working for a device that is cut off."
         }
       }
     }
@@ -183,6 +183,11 @@
       },
       "restart_node": {
         "name": "Restart {node}"
+      }
+    },
+    "switch": {
+      "internet": {
+        "name": "Internet: {device}"
       }
     }
   }

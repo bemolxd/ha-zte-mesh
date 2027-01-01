@@ -56,10 +56,10 @@
         "description": "Zaznacz urządzenia, dla których ma powstać encja obecności. Te, których teraz nie ma w sieci, są na liście, jeśli znana jest ich nazwa.",
         "data": {
           "devices": "Urządzenia",
-          "controls": "Pozwól na restart routera i access pointów"
+          "controls": "Pozwól na sterowanie: restarty i dostęp do internetu"
         },
         "data_description": {
-          "controls": "Dodaje przyciski restartu. Każde użycie przerywa działanie sieci na kilka minut."
+          "controls": "Dodaje przyciski restartu oraz przełącznik dla każdego śledzonego urządzenia, który odcina je od internetu. Sieć lokalna działa dalej na odciętym urządzeniu."
         }
       }
     }
@@ -183,6 +183,11 @@
       },
       "restart_node": {
         "name": "Uruchom ponownie: {node}"
+      }
+    },
+    "switch": {
+      "internet": {
+        "name": "Internet: {device}"
       }
     }
   }

@@ -66,6 +66,8 @@ class World:
         self.status = deepcopy(STATUS)
         self.offline = []
         self.restarts = []
+        self.supervised, self.cut = [], set()
+        self.ignore_cut = False
         self.lookups = []
         self.fingerprint = "aa" * 32
 
@@ -159,9 +161,20 @@ def world():
     async def read_many(self, calls):
         return {call[1]: w.status[call[1]] for call in calls if call[1] in w.status}
 
+    async def batch(self, calls):
+        return [{"enable": int(c[2]["mac"] in w.cut), "delay_time": 0,
+                 "current_status": int(c[2]["mac"] in w.cut)} for c in calls]
+
     async def request(self, obj, method, args=None):
         if w.router_error:
             raise w.router_error
+        if method == "get_macs_setted_youth_devices":
+            return {"macs": w.supervised}
+        if method == "smart_mng_mac_switch":
+            w.supervised += args["mac"].strip(";").split(";")
+        if method == "smart_mng_cutoff_set" and not w.ignore_cut:
+            assert args["mac"] in w.supervised
+            (w.cut.add if args["action"] == "add" else w.cut.discard)(args["mac"])
         w.restarts.append((method, args))
         return {}
 
@@ -179,6 +192,8 @@ def world():
         patch.object(ubus.UbusClient, "read", lambda self, *a: w.router_read(*a)),
         patch.object(ubus.UbusClient, "read_many", read_many),
         patch.object(ubus.UbusClient, "_request", request),
+        patch.object(ubus.UbusClient, "_read_batch", batch),
+        patch.object(ubus, "CONFIRM_SECONDS", 0),
         patch.object(ubus.UbusClient, "logout", out),
     ):
         yield w
@@ -483,7 +498,7 @@ async def test_router_status(hass, world, freezer):
     limit = by_id(hass, "binary_sensor", f"{CTRL}_limit_reached")
     assert (limit.state, limit.attributes["enabled"], limit.attributes["reset_day"]) == ("off", False, 1)
     started = value(hass, "sensor", "uptime")
-    assert er.async_get(hass).async_get_entity_id("binary_sensor", DOMAIN, f"{CTRL}_in_use") is None
+    assert value(hass, "binary_sensor", "in_use") == "off"
 
     world.status["nwinfo_get_netinfo"] |= {
         "network_type": "LTE", "nr5g_rsrp": 0, "nr5g_rsrq": 0, "simcard_roam": "International"}
@@ -612,9 +627,21 @@ async def test_batch_reads_and_session():
     first = await client.read_many(ubus.STATUS_READS)
     assert "get_update_info" not in first and len(first) == len(ubus.STATUS_READS) - 1
     assert first["get_wwandst"] == {"from": "get_wwandst"}
-    router.valid = "expired"
-    assert await client.read_many(ubus.STATUS_READS) == first
+
+    router.valid = "someone else"
+    with pytest.raises(ZteInUse):
+        await client.read_many(ubus.STATUS_READS)
+    with pytest.raises(ZteInUse):
+        await client.read("zwrt_wlan", "get_agent_list")
+    assert router.logins == 1
+    with patch.object(ubus.time, "monotonic", lambda: 10**9):
+        assert await client.read_many(ubus.STATUS_READS) == first
     assert router.logins == 2
+
+    client._last_ok = None  # after an outage there is nobody to give way to
+    router.valid = "expired"
+    await client.read("zwrt_wlan", "get_agent_list")
+    assert router.logins == 3
 
     with pytest.raises(ValueError):
         await client.read("uci", "get", {"config": "wireless"})
@@ -625,3 +652,47 @@ async def test_batch_reads_and_session():
     client.allow_control = True
     await client.restart()
     assert router.sent[-1] == ("1", ["device_reboot"])
+
+
+async def test_internet_switch(hass, world):
+    entry = await add_tracking(hass, [PHONE, MAC6])
+    assert hass.states.async_entity_ids("switch") == []
+    await set_options(hass, entry, devices=[PHONE, MAC6], controls=True)
+    assert len(hass.states.async_entity_ids("switch")) == 2
+    entity = by_id(hass, "switch", f"{CTRL}_internet_{PHONE}").entity_id
+    assert hass.states.get(entity).state == "on"
+
+    async def turn(state):
+        await hass.services.async_call("switch", f"turn_{state}", {"entity_id": entity}, blocking=True)
+
+    await turn("off")
+    assert hass.states.get(entity).state == "off"
+    assert value(hass, "switch", f"internet_{MAC6}") == "on"
+    assert world.restarts == [
+        ("smart_mng_mac_switch", {"mac": f"{PHONE.upper()};", "enable": 1}),
+        ("smart_mng_cutoff_set", {"mac": PHONE.upper(), "action": "add", "delay_time": 0})]
+    await turn("on")
+    assert hass.states.get(entity).state == "on"
+    assert world.restarts[2:] == [
+        ("smart_mng_cutoff_set", {"mac": PHONE.upper(), "action": "delete", "delay_time": 0})]
+
+    world.ignore_cut = True
+    with pytest.raises(HomeAssistantError):
+        await turn("off")
+    assert hass.states.get(entity).state == "on"
+    with pytest.raises(ValueError):
+        await entry.runtime_data.client.set_blocked(SRV, True)
+
+    await set_options(hass, entry, devices=[PHONE], controls=False)
+    assert hass.states.async_entity_ids("switch") == []
+
+
+async def test_router_gives_way_to_the_panel_user(hass, world, freezer):
+    await add_tracking(hass, [PHONE])
+    world.router_error = ZteInUse("x")
+    await tick(hass, freezer)
+    assert value(hass, "binary_sensor", "in_use") == "on"
+    assert value(hass, "device_tracker", PHONE) == "home"
+    world.router_error = None
+    await tick(hass, freezer)
+    assert value(hass, "binary_sensor", "in_use") == "off"
