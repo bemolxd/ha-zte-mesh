@@ -1,13 +1,22 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import hashlib
 import json
+import time
 from typing import Any
 
 import aiohttp
 
-from .errors import ZteAuthError, ZteBusyError, ZteError, ZteSessionExpired, ZteUnsupported
+from .errors import (
+    ZteAuthError,
+    ZteBusyError,
+    ZteError,
+    ZteInUse,
+    ZteSessionExpired,
+    ZteUnsupported,
+)
 from .model import Client, DeviceDetails, Snapshot, parse_offline, parse_status, parse_ubus, to_text
 from .transport import TIMEOUT, ssl_option, transport_error
 
@@ -16,8 +25,12 @@ ACCESS_DENIED = -32002
 PAGE_SIZE = 64
 # The router locks logins after 5 wrong passwords.
 MIN_ATTEMPTS_LEFT = 3
+# The router keeps one session, so logging in again at once would throw the other user out.
+YIELD_SECONDS = 300
+RECENT_SECONDS = 120
 
 ROUTER_API = "zwrt_router.api"
+PARENTAL_API = "zwrt_smart_mng.api"
 READ_CALLS = frozenset(
     {
         ("zwrt_wlan", "get_agent_list"),
@@ -34,6 +47,8 @@ READ_CALLS = frozenset(
         ("zwrt_zte_dm", "get_update_info"),
         ("zwrt_mc.device.manager", "get_device_info"),
         ("uci", "get"),
+        (PARENTAL_API, "get_macs_setted_youth_devices"),
+        (PARENTAL_API, "smart_mng_cutoff_get"),
     }
 )
 # uci also holds Wi-Fi keys, so only this section may be read.
@@ -55,7 +70,10 @@ STATUS_READS: tuple[tuple[str, str, dict[str, Any]], ...] = (
 )
 RESTART_ROUTER = ("zwrt_mc.device.manager", "device_reboot")
 RESTART_NODE = ("zwrt_ripc.msg", "zte_ripc_mesh_reboot")
-CONTROL_CALLS = frozenset({RESTART_ROUTER, RESTART_NODE})
+SUPERVISE = (PARENTAL_API, "smart_mng_mac_switch")
+CUT_OFF = (PARENTAL_API, "smart_mng_cutoff_set")
+CONTROL_CALLS = frozenset({RESTART_ROUTER, RESTART_NODE, SUPERVISE, CUT_OFF})
+CONFIRM_SECONDS = 1
 OFFLINE_PAGES = 8
 SESSION_CALLS = frozenset(
     {("zwrt_web", "web_login_info"), ("zwrt_web", "web_login"), ("zwrt_web", "web_logout")}
@@ -85,6 +103,9 @@ class UbusClient:
         self._id = 0
         self._lock = asyncio.Lock()
         self.allow_control = False
+        self.watched: tuple[str, ...] = ()
+        self._last_ok: float | None = None
+        self._yield_until = 0.0
 
     async def _call(
         self, obj: str, method: str, args: dict[str, Any] | None = None
@@ -139,7 +160,7 @@ class UbusClient:
             answers = json.loads(raw, strict=False)
             if len(answers) != len(calls):
                 raise ValueError("wrong number of answers")
-            return [
+            results = [
                 self._result(call[1], answer)
                 for call, answer in zip(calls, answers, strict=True)
             ]
@@ -147,6 +168,9 @@ class UbusClient:
             raise transport_error(method, err) from err
         except (ValueError, LookupError, TypeError, AttributeError) as err:
             raise ZteUnsupported(f"{method}: unexpected response") from err
+        if self._sid != NO_SESSION and any(isinstance(result, dict) for result in results):
+            self._last_ok = time.monotonic()
+        return results
 
     @staticmethod
     def _result(method: str, answer: dict[str, Any]) -> dict[str, Any] | ZteError:
@@ -206,20 +230,39 @@ class UbusClient:
                 try:
                     return await self._call(obj, method, args)
                 except ZteSessionExpired:
-                    pass
-            await self._login()
+                    self._session_lost()
+            await self._open_session(force=(obj, method) in CONTROL_CALLS)
             return await self._call(obj, method, args)
+
+    def _session_lost(self) -> None:
+        self._sid = NO_SESSION
+        now = time.monotonic()
+        # After an outage the session is simply gone; while polling, someone else took it.
+        if self._last_ok is not None and now - self._last_ok < RECENT_SECONDS:
+            self._yield_until = now + YIELD_SECONDS
+
+    async def _open_session(self, force: bool = False) -> None:
+        if not force and time.monotonic() < self._yield_until:
+            raise ZteInUse("the router panel is in use")
+        await self._login()
+        self._yield_until = 0.0
+
+    async def _read_batch(
+        self, calls: tuple[tuple[str, str, dict[str, Any]], ...]
+    ) -> list[dict[str, Any] | ZteError]:
+        async with self._lock:
+            if self._sid != NO_SESSION:
+                results = await self._post(list(calls))
+                if not all(isinstance(result, ZteSessionExpired) for result in results):
+                    return results
+                self._session_lost()
+            await self._open_session()
+            return await self._post(list(calls))
 
     async def read_many(
         self, calls: tuple[tuple[str, str, dict[str, Any]], ...]
     ) -> dict[str, dict[str, Any]]:
-        async with self._lock:
-            results: list[dict[str, Any] | ZteError] = []
-            if self._sid != NO_SESSION:
-                results = await self._post(list(calls))
-            if all(isinstance(result, ZteSessionExpired) for result in results):
-                await self._login()
-                results = await self._post(list(calls))
+        results = await self._read_batch(calls)
         return {
             call[1]: result
             for call, result in zip(calls, results, strict=True)
@@ -233,6 +276,39 @@ class UbusClient:
             await self._request(*RESTART_NODE, {"targetAddr": node_mac.upper()})
         else:
             await self._request(*RESTART_ROUTER, {"moduleName": "web"})
+
+    async def blocked(self) -> dict[str, bool]:
+        if not self.allow_control or not self.watched:
+            return {}
+        results = await self._read_batch(
+            tuple(
+                (PARENTAL_API, "smart_mng_cutoff_get", {"mac": mac.upper()})
+                for mac in self.watched
+            )
+        )
+        return {
+            mac: str(result.get("enable")) == "1" and str(result.get("current_status")) == "1"
+            for mac, result in zip(self.watched, results, strict=True)
+            if isinstance(result, dict) and "enable" in result
+        }
+
+    async def set_blocked(self, mac: str, block: bool) -> None:
+        if not self.allow_control:
+            raise ValueError("control is turned off")
+        if mac not in self.watched:
+            raise ValueError("not a tracked device")
+        address = mac.upper()
+        if block:
+            # The router only cuts off devices on its parental control list.
+            answer = await self._request(PARENTAL_API, "get_macs_setted_youth_devices", {})
+            if address not in {str(item).upper() for item in answer.get("macs") or []}:
+                await self._request(*SUPERVISE, {"mac": f"{address};", "enable": 1})
+                await asyncio.sleep(CONFIRM_SECONDS)
+        action = "add" if block else "delete"
+        await self._request(*CUT_OFF, {"mac": address, "action": action, "delay_time": 0})
+        await asyncio.sleep(CONFIRM_SECONDS)
+        if (await self.blocked()).get(mac) is not block:
+            raise ZteError("the router did not apply the change")
 
     async def offline(self) -> list[Client]:
         listed: list[dict[str, Any]] = []
@@ -286,4 +362,5 @@ class UbusClient:
             wireless += page.get("wireless_access_list_info") or []
         lan = await self.read(ROUTER_API, "router_lan_access_list")
         data = parse_ubus(agents, wireless, lan.get("lan_access_list_info") or [])
-        return parse_status(data, await self.read_many(STATUS_READS))
+        data = parse_status(data, await self.read_many(STATUS_READS))
+        return replace(data, blocked=await self.blocked())

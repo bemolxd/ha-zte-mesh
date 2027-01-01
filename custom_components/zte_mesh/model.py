@@ -54,6 +54,7 @@ class Snapshot:
     received: int | None = None
     sent: int | None = None
     status: dict[str, Any] = field(default_factory=dict)
+    blocked: dict[str, bool] = field(default_factory=dict)
 
 
 def to_int(value: Any) -> int | None:

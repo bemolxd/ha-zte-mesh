@@ -19,6 +19,7 @@ from .const import (
     BUSY_RETRY_SECONDS,
     CONF_API,
     CONF_CONTROLS,
+    CONF_DEVICES,
     CONF_FINGERPRINT,
     CONF_NODE_NAMES,
     CONF_SCHEME,
@@ -82,6 +83,7 @@ class ZteCoordinator(DataUpdateCoordinator[Snapshot]):
         self.client = create_client(hass, dict(entry.data))
         if isinstance(self.client, UbusClient):
             self.client.allow_control = entry.options.get(CONF_CONTROLS, False)
+            self.client.watched = tuple(entry.options.get(CONF_DEVICES, {}))
         self.in_use = False
         self.rates: dict[str, float | None] = {"received": None, "sent": None}
         self._last: tuple[datetime, Snapshot] | None = None
