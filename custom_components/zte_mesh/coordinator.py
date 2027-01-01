@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BUSY_RETRY_SECONDS,
     CONF_API,
+    CONF_CONTROLS,
     CONF_FINGERPRINT,
     CONF_NODE_NAMES,
     CONF_SCHEME,
@@ -79,6 +80,8 @@ class ZteCoordinator(DataUpdateCoordinator[Snapshot]):
             hass, _LOGGER, config_entry=entry, name=entry.title, update_interval=SCAN_INTERVAL
         )
         self.client = create_client(hass, dict(entry.data))
+        if isinstance(self.client, UbusClient):
+            self.client.allow_control = entry.options.get(CONF_CONTROLS, False)
         self.in_use = False
         self.rates: dict[str, float | None] = {"received": None, "sent": None}
         self._last: tuple[datetime, Snapshot] | None = None
@@ -114,6 +117,10 @@ class ZteCoordinator(DataUpdateCoordinator[Snapshot]):
         self._last = (now, data)
         self._seen.update({mac: (now, client) for mac, client in data.clients.items()})
         return data
+
+    @property
+    def read_at(self) -> datetime | None:
+        return self._last[0] if self._last else None
 
     def _with_node_names(self, data: Snapshot) -> Snapshot:
         entry = self.config_entry

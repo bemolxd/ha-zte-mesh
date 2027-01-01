@@ -7,6 +7,7 @@ CONF_FINGERPRINT = "fingerprint"
 CONF_TRACKING = "tracking"
 CONF_DEVICES = "devices"
 CONF_NODE_NAMES = "node_names"
+CONF_CONTROLS = "controls"
 
 SCAN_INTERVAL = timedelta(seconds=30)
 CONSIDER_HOME = timedelta(minutes=3)

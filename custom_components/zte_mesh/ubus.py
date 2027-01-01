@@ -8,7 +8,7 @@ from typing import Any
 import aiohttp
 
 from .errors import ZteAuthError, ZteBusyError, ZteError, ZteSessionExpired, ZteUnsupported
-from .model import DeviceDetails, Snapshot, parse_ubus
+from .model import Client, DeviceDetails, Snapshot, parse_offline, parse_status, parse_ubus, to_text
 from .transport import TIMEOUT, ssl_option, transport_error
 
 NO_SESSION = "0" * 32
@@ -24,8 +24,39 @@ READ_CALLS = frozenset(
         (ROUTER_API, "router_get_user_list_num"),
         (ROUTER_API, "router_wireless_access_list"),
         (ROUTER_API, "router_lan_access_list"),
+        (ROUTER_API, "router_offline_list"),
+        (ROUTER_API, "router_get_status"),
+        ("zte_nwinfo_api", "nwinfo_get_netinfo"),
+        ("zwrt_data", "get_wwandst"),
+        ("zwrt_data", "get_wwandst_monthlimit"),
+        ("zwrt_data", "get_wwandst_clearday"),
+        ("zwrt_wms", "zwrt_wms_get_wms_capacity"),
+        ("zwrt_zte_dm", "get_update_info"),
+        ("zwrt_mc.device.manager", "get_device_info"),
+        ("uci", "get"),
     }
 )
+# uci also holds Wi-Fi keys, so only this section may be read.
+FIRMWARE = {"config": "zwrt_common_info", "section": "common_config"}
+WEB = {"source_module": "web", "cid": 1}
+STATUS_READS: tuple[tuple[str, str, dict[str, Any]], ...] = (
+    ("zte_nwinfo_api", "nwinfo_get_netinfo", {}),
+    (ROUTER_API, "router_get_status", {}),
+    ("zwrt_data", "get_wwandst", {**WEB, "type": 4}),
+    ("zwrt_data", "get_wwandst_monthlimit", WEB),
+    ("zwrt_data", "get_wwandst_clearday", WEB),
+    ("zwrt_wms", "zwrt_wms_get_wms_capacity", {}),
+    ("zwrt_zte_dm", "get_update_info", {}),
+    (
+        "zwrt_mc.device.manager",
+        "get_device_info",
+        {"deviceInfoList": ["cpuinfo", "meminfo", "device_uptime"]},
+    ),
+)
+RESTART_ROUTER = ("zwrt_mc.device.manager", "device_reboot")
+RESTART_NODE = ("zwrt_ripc.msg", "zte_ripc_mesh_reboot")
+CONTROL_CALLS = frozenset({RESTART_ROUTER, RESTART_NODE})
+OFFLINE_PAGES = 8
 SESSION_CALLS = frozenset(
     {("zwrt_web", "web_login_info"), ("zwrt_web", "web_login"), ("zwrt_web", "web_logout")}
 )
@@ -53,24 +84,42 @@ class UbusClient:
         self._sid = NO_SESSION
         self._id = 0
         self._lock = asyncio.Lock()
+        self.allow_control = False
 
     async def _call(
         self, obj: str, method: str, args: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        if (obj, method) not in READ_CALLS | SESSION_CALLS:
-            raise ValueError(f"not a read-only call: {obj} {method}")
-        self._id += 1
-        payload = [
-            {
-                "jsonrpc": "2.0",
-                "id": self._id,
-                "method": "call",
-                "params": [self._sid, obj, method, args or {}],
-            }
-        ]
+        result = (await self._post([(obj, method, args or {})]))[0]
+        if isinstance(result, ZteError):
+            raise result
+        return result
+
+    def _check_allowed(self, obj: str, method: str, args: dict[str, Any]) -> None:
+        call = (obj, method)
+        if call in CONTROL_CALLS and self.allow_control:
+            return
+        if call not in READ_CALLS | SESSION_CALLS or (obj == "uci" and args != FIRMWARE):
+            raise ValueError(f"not allowed: {obj} {method}")
+
+    async def _post(
+        self, calls: list[tuple[str, str, dict[str, Any]]]
+    ) -> list[dict[str, Any] | ZteError]:
+        payload = []
+        for obj, method, args in calls:
+            self._check_allowed(obj, method, args)
+            self._id += 1
+            payload.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": self._id,
+                    "method": "call",
+                    "params": [self._sid, obj, method, args],
+                }
+            )
+        obj, method, _ = calls[0]
         headers = {
             "Content-Type": "application/json",
-            "Z-Mode": "0",
+            "Z-Mode": "1" if (obj, method) in CONTROL_CALLS else "0",
             "Z-Tag": method,
             "Origin": self._url,
             "Referer": f"{self._url}/",
@@ -87,18 +136,27 @@ class UbusClient:
                 if resp.status != 200:
                     raise ZteUnsupported(f"{method}: HTTP {resp.status}")
                 raw = await resp.text(errors="replace")
-            answer = json.loads(raw, strict=False)[0]
-            error, result = answer.get("error"), answer.get("result") or [None]
+            answers = json.loads(raw, strict=False)
+            if len(answers) != len(calls):
+                raise ValueError("wrong number of answers")
+            return [
+                self._result(call[1], answer)
+                for call, answer in zip(calls, answers, strict=True)
+            ]
         except (aiohttp.ClientError, TimeoutError) as err:
             raise transport_error(method, err) from err
         except (ValueError, LookupError, TypeError, AttributeError) as err:
             raise ZteUnsupported(f"{method}: unexpected response") from err
+
+    @staticmethod
+    def _result(method: str, answer: dict[str, Any]) -> dict[str, Any] | ZteError:
+        error, result = answer.get("error"), answer.get("result") or [None]
         if error:
             if error.get("code") == ACCESS_DENIED:
-                raise ZteSessionExpired(method)
-            raise ZteUnsupported(f"{method}: error {error.get('code')}")
+                return ZteSessionExpired(method)
+            return ZteUnsupported(f"{method}: error {error.get('code')}")
         if result[0] != 0:
-            raise ZteUnsupported(f"{method}: ubus status {result[0]}")
+            return ZteUnsupported(f"{method}: ubus status {result[0]}")
         return result[1] if len(result) > 1 else {}
 
     async def probe(self) -> dict[str, Any]:
@@ -138,6 +196,11 @@ class UbusClient:
     ) -> dict[str, Any]:
         if (obj, method) not in READ_CALLS:
             raise ValueError(f"not a read-only call: {obj} {method}")
+        return await self._request(obj, method, args)
+
+    async def _request(
+        self, obj: str, method: str, args: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         async with self._lock:
             if self._sid != NO_SESSION:
                 try:
@@ -146,6 +209,51 @@ class UbusClient:
                     pass
             await self._login()
             return await self._call(obj, method, args)
+
+    async def read_many(
+        self, calls: tuple[tuple[str, str, dict[str, Any]], ...]
+    ) -> dict[str, dict[str, Any]]:
+        async with self._lock:
+            results: list[dict[str, Any] | ZteError] = []
+            if self._sid != NO_SESSION:
+                results = await self._post(list(calls))
+            if all(isinstance(result, ZteSessionExpired) for result in results):
+                await self._login()
+                results = await self._post(list(calls))
+        return {
+            call[1]: result
+            for call, result in zip(calls, results, strict=True)
+            if isinstance(result, dict)
+        }
+
+    async def restart(self, node_mac: str | None = None) -> None:
+        if not self.allow_control:
+            raise ValueError("control is turned off")
+        if node_mac:
+            await self._request(*RESTART_NODE, {"targetAddr": node_mac.upper()})
+        else:
+            await self._request(*RESTART_ROUTER, {"moduleName": "web"})
+
+    async def offline(self) -> list[Client]:
+        listed: list[dict[str, Any]] = []
+        for page in range(OFFLINE_PAGES):
+            start = page * PAGE_SIZE + 1
+            answer = await self.read(
+                ROUTER_API,
+                "router_offline_list",
+                {"start_id": start, "end_id": start + PAGE_SIZE - 1},
+            )
+            items = answer.get("offline_list_info") or []
+            listed += items
+            if len(items) < PAGE_SIZE:
+                break
+        return parse_offline(listed)
+
+    async def _firmware(self) -> dict[str, Any]:
+        try:
+            return (await self.read("uci", "get", FIRMWARE)).get("values") or {}
+        except ZteUnsupported:
+            return {}
 
     async def _agents(self) -> dict[str, Any]:
         try:
@@ -156,10 +264,13 @@ class UbusClient:
     async def details(self) -> DeviceDetails:
         nodes = parse_ubus(await self._agents(), [], []).nodes.values()
         controller = next((node for node in nodes if node.controller), None)
+        firmware = await self._firmware()
         return DeviceDetails(
             id=controller.mac if controller else self._host,
             model=controller.model if controller else "ZTE",
             tracking=True,
+            sw_version=to_text(firmware.get("integrate_version")),
+            hw_version=to_text(firmware.get("hardware_version")),
         )
 
     async def snapshot(self) -> Snapshot:
@@ -174,4 +285,5 @@ class UbusClient:
             )
             wireless += page.get("wireless_access_list_info") or []
         lan = await self.read(ROUTER_API, "router_lan_access_list")
-        return parse_ubus(agents, wireless, lan.get("lan_access_list_info") or [])
+        data = parse_ubus(agents, wireless, lan.get("lan_access_list_info") or [])
+        return parse_status(data, await self.read_many(STATUS_READS))

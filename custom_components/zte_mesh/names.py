@@ -40,10 +40,13 @@ class NameResolver:
         self._known: dict[tuple[str, str], tuple[float, str | None]] = {}
 
     async def fill(self, data: Snapshot) -> Snapshot:
+        return replace(data, clients=await self.fill_clients(data.clients))
+
+    async def fill_clients(self, clients: dict[str, Client]) -> dict[str, Client]:
         now = time.monotonic()
         wanted = {
             (client.mac, client.ip): client
-            for client in data.clients.values()
+            for client in clients.values()
             if not client.hostname and _private(client.ip)
         }
         missing = [
@@ -59,8 +62,8 @@ class NameResolver:
                     task.cancel()
                 old = self._known.get(key, (0, None))[1]
                 self._known[key] = (now, found or old)
-        clients: dict[str, Client] = dict(data.clients)
+        named = dict(clients)
         for key, client in wanted.items():
             if name := self._known[key][1]:
-                clients[client.mac] = replace(client, hostname=name)
-        return replace(data, clients=clients)
+                named[client.mac] = replace(client, hostname=name)
+        return named
