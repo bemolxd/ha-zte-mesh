@@ -781,3 +781,52 @@ async def test_tracked_device_page(hass, world, freezer):
     await set_options(hass, entry, devices=[MAC6], controls=True)
     assert device(PHONE) is None
     assert device(MAC6) and device(CTRL)
+
+
+async def test_access_points_track_while_the_router_is_in_use(hass, world, freezer):
+    await add_ap(hass)
+    await add_tracking(hass, [PHONE, PLUG])
+    del world.wifi[PHONE]
+    for _ in range(3):
+        await tick(hass, freezer)
+    assert value(hass, "device_tracker", PHONE) == "not_home"
+
+    world.ap_error = ZteInUse("x")  # old data of an access point proves nothing
+    await tick(hass, freezer)
+    world.router_error = ZteInUse("x")
+    await tick(hass, freezer)
+    await tick(hass, freezer)
+    assert value(hass, "device_tracker", PHONE) == "not_home"
+    world.ap_error = None
+    await tick(hass, freezer)
+    await tick(hass, freezer)
+    assert value(hass, "binary_sensor", "in_use") == "on"
+    assert value(hass, "device_tracker", PHONE) == "home"
+    assert value(hass, "sensor", f"access_point_{PHONE}") == "downstairs"
+    for _ in range(5):
+        await tick(hass, freezer)
+    assert value(hass, "device_tracker", PLUG) == "home"  # unseen, but not known to be away
+
+    world.router_error = None
+    for _ in range(4):
+        await tick(hass, freezer)
+    assert value(hass, "device_tracker", PHONE) == "not_home"
+
+
+async def test_expired_session_is_not_a_panel_user():
+    router, now = Router(), [1000.0]
+    client = ubus.UbusClient(router, "https://10.0.0.254", "", SECRET)
+    with patch.object(ubus.time, "monotonic", lambda: now[0]):
+        await client.read_many(ubus.STATUS_READS)
+        for _ in range(20):
+            now[0] += 30
+            await client.read_many(ubus.STATUS_READS)
+        router.valid = "expired"
+        now[0] += 10
+        await client.read_many(ubus.STATUS_READS)
+        assert router.logins == 2
+        router.valid = "someone else"
+        now[0] += 30
+        with pytest.raises(ZteInUse):
+            await client.read_many(ubus.STATUS_READS)
+        assert router.logins == 2

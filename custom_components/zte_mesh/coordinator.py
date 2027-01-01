@@ -36,7 +36,14 @@ from .errors import (
     ZteError,
     ZteInUse,
 )
-from .model import Client, DeviceDetails, Snapshot, add_agent_clients, apply_node_names
+from .model import (
+    Client,
+    DeviceDetails,
+    Snapshot,
+    add_agent_clients,
+    add_live_clients,
+    apply_node_names,
+)
 from .names import NameResolver
 from .panel import PanelClient
 from .ubus import UbusClient
@@ -100,7 +107,7 @@ class ZteCoordinator(DataUpdateCoordinator[Snapshot]):
                 raise UpdateFailed(str(err)) from err
             self.in_use = True
             self.rates = dict.fromkeys(self.rates)
-            return self._last[1]
+            return self._with_live_clients(self._last[1])
         except (ZteAuthError, ZteCertificateError) as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except ZteBusyError as err:
@@ -136,13 +143,26 @@ class ZteCoordinator(DataUpdateCoordinator[Snapshot]):
                 self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return apply_node_names(data, names)
 
-    def _agent_clients(self) -> dict[str, dict[str, Client]]:
+    def _with_live_clients(self, data: Snapshot) -> Snapshot:
+        # The access points still see who arrives or moves. Nobody is marked away meanwhile:
+        # a missing device may be on the Wi-Fi of the router itself.
+        if not self.config_entry.data[CONF_TRACKING]:
+            return data
+        agents = self._agent_clients(live=True)
+        data = add_live_clients(data, agents)
+        now = dt_util.utcnow()
+        for mac in {mac for ap_mac, listed in agents.items() if ap_mac in data.nodes for mac in listed}:
+            self._seen[mac] = (now, data.clients[mac])
+        return data
+
+    def _agent_clients(self, live: bool = False) -> dict[str, dict[str, Client]]:
         return {
             entry.unique_id: entry.runtime_data.data.clients
             for entry in self.hass.config_entries.async_loaded_entries(DOMAIN)
             if entry.unique_id
             and not entry.data[CONF_TRACKING]
             and entry.runtime_data.last_update_success
+            and not (live and entry.runtime_data.in_use)
         }
 
     def _rate(self, key: str, now: datetime, data: Snapshot) -> float | None:

@@ -358,3 +358,21 @@ def add_agent_clients(data: Snapshot, agents: dict[str, dict[str, Client]]) -> S
                     hostname=known.hostname or seen.hostname,
                 )
     return replace(data, clients=clients)
+
+
+def add_live_clients(data: Snapshot, agents: dict[str, dict[str, Client]]) -> Snapshot:
+    clients = dict(data.clients)
+    for ap_mac, listed in agents.items():
+        if ap_mac not in data.nodes:
+            continue
+        for mac, seen in listed.items():
+            known = data.clients.get(mac)
+            if known is not None and mac in agents.get(known.ap_mac or "", {}):
+                continue
+            clients[mac] = replace(
+                seen,
+                ap_mac=ap_mac,
+                ip=seen.ip or (known.ip if known else None),
+                hostname=(known.hostname if known else None) or seen.hostname,
+            )
+    return replace(data, clients=clients)
