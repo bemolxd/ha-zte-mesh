@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/bemolxd/ha-zte-mesh/compare/v0.5.0...v0.6.0) (2027-01-01)
+
+
+### Features
+
+* discover the access points of the mesh and follow their addresses ([7cedfe5](https://github.com/bemolxd/ha-zte-mesh/commit/7cedfe5c9bde9bb4ef45003503088cd3c9fdb894))
+* support Home Assistant 2026.1 ([2bb46a4](https://github.com/bemolxd/ha-zte-mesh/commit/2bb46a4c72fedc509e63e73659252cfce9b77abb))
+
 ## [0.5.0](https://github.com/bemolxd/ha-zte-mesh/compare/v0.4.0...v0.5.0) (2027-01-01)
 
 
