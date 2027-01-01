@@ -21,7 +21,11 @@ Other models with the same web panel may work but have not been tested. The same
 
 ## Installation
 
-**HACS**: add this repository as a custom repository of type *Integration*, install *ZTE Mesh* and restart Home Assistant.
+[![Open ZTE Mesh in the Marketplace of your Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=bemolxd&repository=ha-zte-mesh&category=integration)
+
+Click the button to open the repository in the **Marketplace** built into Home Assistant (2026.11 or newer), install *ZTE Mesh* and restart Home Assistant.
+
+**Without the button**, or with **HACS**: add `https://github.com/bemolxd/ha-zte-mesh` as a custom repository of type *Integration*, install *ZTE Mesh* and restart.
 
 **Manually**: copy `custom_components/zte_mesh` to `custom_components` in your configuration folder and restart Home Assistant.
 
