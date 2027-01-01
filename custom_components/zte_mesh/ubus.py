@@ -17,7 +17,16 @@ from .errors import (
     ZteSessionExpired,
     ZteUnsupported,
 )
-from .model import Client, DeviceDetails, Snapshot, parse_offline, parse_status, parse_ubus, to_text
+from .model import (
+    PRIORITIES,
+    Client,
+    DeviceDetails,
+    Snapshot,
+    parse_offline,
+    parse_status,
+    parse_ubus,
+    to_text,
+)
 from .transport import TIMEOUT, ssl_option, transport_error
 
 NO_SESSION = "0" * 32
@@ -47,12 +56,16 @@ READ_CALLS = frozenset(
         ("zwrt_zte_dm", "get_update_info"),
         ("zwrt_mc.device.manager", "get_device_info"),
         ("uci", "get"),
+        ("zwrt_led", "get_ODU_switch_state"),
         (PARENTAL_API, "get_macs_setted_youth_devices"),
         (PARENTAL_API, "smart_mng_cutoff_get"),
     }
 )
-# uci also holds Wi-Fi keys, so only this section may be read.
+# uci also holds Wi-Fi keys, so only these sections may be read.
 FIRMWARE = {"config": "zwrt_common_info", "section": "common_config"}
+PRIORITY = {"config": "zwrt_smart_mng", "section": "smart_qos"}
+RESTART_SCHEDULE = {"config": "zwrt_zte_mc", "section": "reboot_schedule"}
+UCI_READS = (FIRMWARE, PRIORITY, RESTART_SCHEDULE)
 WEB = {"source_module": "web", "cid": 1}
 STATUS_READS: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("zte_nwinfo_api", "nwinfo_get_netinfo", {}),
@@ -67,17 +80,28 @@ STATUS_READS: tuple[tuple[str, str, dict[str, Any]], ...] = (
         "get_device_info",
         {"deviceInfoList": ["cpuinfo", "meminfo", "device_uptime"]},
     ),
+    ("zwrt_led", "get_ODU_switch_state", {}),
+    ("uci", "get", PRIORITY),
+    ("uci", "get", RESTART_SCHEDULE),
 )
 RESTART_ROUTER = ("zwrt_mc.device.manager", "device_reboot")
 RESTART_NODE = ("zwrt_ripc.msg", "zte_ripc_mesh_reboot")
 SUPERVISE = (PARENTAL_API, "smart_mng_mac_switch")
 CUT_OFF = (PARENTAL_API, "smart_mng_cutoff_set")
-CONTROL_CALLS = frozenset({RESTART_ROUTER, RESTART_NODE, SUPERVISE, CUT_OFF})
+SET_LIGHTS = ("zwrt_led", "set_ODU_switch_state")
+SET_PRIORITY = (PARENTAL_API, "zte_smart_mng_set_qos_mode")
+CONTROL_CALLS = frozenset(
+    {RESTART_ROUTER, RESTART_NODE, SUPERVISE, CUT_OFF, SET_LIGHTS, SET_PRIORITY}
+)
 CONFIRM_SECONDS = 1
 OFFLINE_PAGES = 8
 SESSION_CALLS = frozenset(
     {("zwrt_web", "web_login_info"), ("zwrt_web", "web_login"), ("zwrt_web", "web_logout")}
 )
+
+
+def answer_key(call: tuple[str, str, dict[str, Any]]) -> str:
+    return call[2]["section"] if call[0] == "uci" else call[1]
 
 
 def hash_password(password: str, salt: str) -> str:
@@ -119,7 +143,9 @@ class UbusClient:
         call = (obj, method)
         if call in CONTROL_CALLS and self.allow_control:
             return
-        if call not in READ_CALLS | SESSION_CALLS or (obj == "uci" and args != FIRMWARE):
+        if call not in READ_CALLS | SESSION_CALLS or (
+            obj == "uci" and args not in UCI_READS
+        ):
             raise ValueError(f"not allowed: {obj} {method}")
 
     async def _post(
@@ -264,7 +290,7 @@ class UbusClient:
     ) -> dict[str, dict[str, Any]]:
         results = await self._read_batch(calls)
         return {
-            call[1]: result
+            answer_key(call): result
             for call, result in zip(calls, results, strict=True)
             if isinstance(result, dict)
         }
@@ -276,6 +302,30 @@ class UbusClient:
             await self._request(*RESTART_NODE, {"targetAddr": node_mac.upper()})
         else:
             await self._request(*RESTART_ROUTER, {"moduleName": "web"})
+
+    async def set_lights(self, on: bool) -> None:
+        # The panel sends the delay back unchanged.
+        current = await self._request("zwrt_led", "get_ODU_switch_state", {})
+        wanted = "1" if on else "0"
+        await self._control(
+            SET_LIGHTS, {"switch": wanted, "offtime": str(current.get("offtime") or "15")}
+        )
+        answer = await self._request("zwrt_led", "get_ODU_switch_state", {})
+        if str(answer.get("switch")) != wanted:
+            raise ZteError("the router did not apply the change")
+
+    async def set_priority(self, name: str) -> None:
+        mode = PRIORITIES[name]
+        await self._control(SET_PRIORITY, {"qos_mode": mode})
+        answer = await self._request("uci", "get", PRIORITY)
+        if (answer.get("values") or {}).get("mode") != mode:
+            raise ZteError("the router did not apply the change")
+
+    async def _control(self, call: tuple[str, str], args: dict[str, Any]) -> None:
+        if not self.allow_control:
+            raise ValueError("control is turned off")
+        await self._request(*call, args)
+        await asyncio.sleep(CONFIRM_SECONDS)
 
     async def blocked(self) -> dict[str, bool]:
         if not self.allow_control or not self.watched:
@@ -302,11 +352,9 @@ class UbusClient:
             # The router only cuts off devices on its parental control list.
             answer = await self._request(PARENTAL_API, "get_macs_setted_youth_devices", {})
             if address not in {str(item).upper() for item in answer.get("macs") or []}:
-                await self._request(*SUPERVISE, {"mac": f"{address};", "enable": 1})
-                await asyncio.sleep(CONFIRM_SECONDS)
+                await self._control(SUPERVISE, {"mac": f"{address};", "enable": 1})
         action = "add" if block else "delete"
-        await self._request(*CUT_OFF, {"mac": address, "action": action, "delay_time": 0})
-        await asyncio.sleep(CONFIRM_SECONDS)
+        await self._control(CUT_OFF, {"mac": address, "action": action, "delay_time": 0})
         if (await self.blocked()).get(mac) is not block:
             raise ZteError("the router did not apply the change")
 

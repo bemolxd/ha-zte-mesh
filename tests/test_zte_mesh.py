@@ -50,6 +50,11 @@ STATUS = {
                         "dm_new_version": "version_number_abnormal"},
     "get_device_info": {"cpuinfo": [{"name": "all", "idle": "81.90"}, {"name": "0", "idle": "1"}],
                         "meminfo": {"total": "1000", "avaliable": "250"}, "device_uptime": "7200"},
+    "get_ODU_switch_state": {"switch": "0", "offtime": "15"},
+    "smart_qos": {"values": {"mode": "Ai_mode"}},
+    "reboot_schedule": {"values": {
+        "reboot_schedule_enable": "1", "reboot_schedule_mode": "2", "reboot_dod": "3",
+        "reboot_hour2": "2", "reboot_min2": "0", "reboot_timeframe_hours2": "2"}},
 }
 
 
@@ -159,7 +164,8 @@ def world():
         w.logouts += 1
 
     async def read_many(self, calls):
-        return {call[1]: w.status[call[1]] for call in calls if call[1] in w.status}
+        keys = [ubus.answer_key(call) for call in calls]
+        return {key: w.status[key] for key in keys if key in w.status}
 
     async def batch(self, calls):
         return [{"enable": int(c[2]["mac"] in w.cut), "delay_time": 0,
@@ -168,6 +174,14 @@ def world():
     async def request(self, obj, method, args=None):
         if w.router_error:
             raise w.router_error
+        if method == "get_ODU_switch_state":
+            return w.status[method]
+        if method == "get":
+            return w.status["smart_qos"]
+        if method == "set_ODU_switch_state" and not w.ignore_cut:
+            w.status["get_ODU_switch_state"] = args
+        if method == "zte_smart_mng_set_qos_mode" and not w.ignore_cut:
+            w.status["smart_qos"] = {"values": {"mode": args["qos_mode"]}}
         if method == "get_macs_setted_youth_devices":
             return {"macs": w.supervised}
         if method == "smart_mng_mac_switch":
@@ -658,7 +672,8 @@ async def test_internet_switch(hass, world):
     entry = await add_tracking(hass, [PHONE, MAC6])
     assert hass.states.async_entity_ids("switch") == []
     await set_options(hass, entry, devices=[PHONE, MAC6], controls=True)
-    assert len(hass.states.async_entity_ids("switch")) == 2
+    assert len(hass.states.async_entity_ids("switch")) == 3
+    assert by_id(hass, "switch", f"{CTRL}_internet_{PHONE}").attributes["mac"] == PHONE
     entity = by_id(hass, "switch", f"{CTRL}_internet_{PHONE}").entity_id
     assert hass.states.get(entity).state == "on"
 
@@ -696,3 +711,42 @@ async def test_router_gives_way_to_the_panel_user(hass, world, freezer):
     world.router_error = None
     await tick(hass, freezer)
     assert value(hass, "binary_sensor", "in_use") == "off"
+
+
+async def test_lights_priority_and_schedule(hass, world):
+    entry = await add_tracking(hass, [])
+    assert hass.states.async_entity_ids("select") == []
+    schedule = by_id(hass, "sensor", f"{CTRL}_restart_schedule")
+    assert schedule.state == "interval"
+    assert {k: schedule.attributes[k] for k in ("interval_days", "time", "window_hours")} == {
+        "interval_days": 3, "time": "02:00", "window_hours": 2}
+
+    await set_options(hass, entry, devices=[], controls=True)
+    lights = by_id(hass, "switch", f"{CTRL}_lights").entity_id
+    priority = by_id(hass, "select", f"{CTRL}_priority").entity_id
+    assert (hass.states.get(lights).state, hass.states.get(priority).state) == ("off", "ai")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": lights}, blocking=True)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": priority, "option": "meetings"}, blocking=True)
+    assert (hass.states.get(lights).state, hass.states.get(priority).state) == ("on", "meetings")
+    assert world.restarts == [
+        ("set_ODU_switch_state", {"switch": "1", "offtime": "15"}),
+        ("zte_smart_mng_set_qos_mode", {"qos_mode": "Chat_mode"})]
+
+    world.ignore_cut = True
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("switch", "turn_off", {"entity_id": lights}, blocking=True)
+    assert hass.states.get(lights).state == "on"
+    await set_options(hass, entry, devices=[], controls=False)
+    assert hass.states.async_entity_ids("select") == hass.states.async_entity_ids("switch") == []
+
+
+async def test_cards_are_served(hass, world, hass_client_no_auth):
+    added = []
+    hass.config.components.add("frontend")
+    with patch("homeassistant.components.frontend.add_extra_js_url", lambda _, url: added.append(url)):
+        await add_tracking(hass, [])
+    assert added and added[0].startswith("/zte_mesh/zte-mesh-cards.js?v=")
+    answer = await (await hass_client_no_auth()).get(added[0])
+    assert answer.status == 200
+    assert "zte-mesh-router-card" in await answer.text()

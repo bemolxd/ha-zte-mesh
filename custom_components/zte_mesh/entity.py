@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable
+
 from homeassistant.const import CONF_HOST
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_SCHEME, DOMAIN
 from .coordinator import ZteCoordinator
+from .errors import ZteError
 from .model import to_mac
 
 
@@ -27,3 +31,11 @@ class ZteEntity(CoordinatorEntity[ZteCoordinator]):
             hw_version=details.hw_version,
             configuration_url=f"{entry.data[CONF_SCHEME]}://{entry.data[CONF_HOST]}/",
         )
+
+    async def _apply(self, change: Awaitable[None]) -> None:
+        try:
+            await change
+        except ZteError as err:
+            raise HomeAssistantError(f"The router refused the change: {err}") from err
+        finally:
+            await self.coordinator.async_refresh()
