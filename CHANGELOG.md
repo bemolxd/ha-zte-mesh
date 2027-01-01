@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0](https://github.com/bemolxd/ha-zte-mesh/compare/v0.4.0...v0.5.0) (2027-01-01)
+
+
+### Features
+
+* mark devices as away after one minute ([41c1462](https://github.com/bemolxd/ha-zte-mesh/commit/41c1462ca4245c9a3e4c840f5201e7decabf693b))
+* show access point and internet switch on each tracked device ([6442a3d](https://github.com/bemolxd/ha-zte-mesh/commit/6442a3dc680a8b7f7a6fc49b6abf429b526f0413))
+
+
+### Bug Fixes
+
+* renew expired router sessions instead of pausing ([26dba11](https://github.com/bemolxd/ha-zte-mesh/commit/26dba113a8933152c93f707abd86cbc1ce007b4d))
+* track arrivals through the access points while the router is in use ([23ac3ea](https://github.com/bemolxd/ha-zte-mesh/commit/23ac3ea74e2cb46858e981ba245f5a6dd1463d2b))
+
 ## [0.4.0](https://github.com/bemolxd/ha-zte-mesh/compare/v0.3.0...v0.4.0) (2027-01-01)
 
 
