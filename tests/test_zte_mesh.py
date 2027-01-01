@@ -1,10 +1,12 @@
+import asyncio
 from datetime import timedelta
+import socket
 from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-from custom_components.zte_mesh import config_flow, panel, ubus
+from custom_components.zte_mesh import config_flow, names, panel, ubus
 from custom_components.zte_mesh.const import DOMAIN
 from custom_components.zte_mesh.errors import (
     ZteAuthError,
@@ -37,6 +39,8 @@ class World:
         self.received = 1_000_000_000
         self.wifi = {PHONE: (AP, "Agent_5G"), PLUG: (AP2, "Agent_2.4G")}
         self.logouts = 0
+        self.dns = {}
+        self.lookups = []
         self.fingerprint = "aa" * 32
 
     async def ap_read(self, tag, variant=None):
@@ -122,8 +126,13 @@ def world():
     async def out(self):
         w.logouts += 1
 
+    async def lookup(ip):
+        w.lookups.append(ip)
+        return w.dns.get(ip)
+
     with (
         patch.object(config_flow, "read_fingerprint", fingerprint),
+        patch.object(names, "_lookup", lookup),
         patch.object(panel.PanelClient, "probe", panel_probe),
         patch.object(panel.PanelClient, "read", lambda self, *a: w.ap_read(*a)),
         patch.object(panel.PanelClient, "logout", out),
@@ -383,3 +392,33 @@ async def test_node_names_are_remembered(hass, world, freezer):
     await tick(hass, freezer)
     assert by_id(hass, "device_tracker", tracker).attributes["access_point"] == "downstairs"
     assert "downstairs" in by_id(hass, "sensor", f"{CTRL}_node_{AP}").name
+
+
+async def test_names_from_dns(hass, world, freezer):
+    world.dns = {"10.0.0.1": "pixel"}
+    flow = await start(hass, f"http://{UBUS_HOST}")
+    options = flow["data_schema"].schema["devices"].config["options"]
+    label = next(o["label"] for o in options if o["value"] == PHONE)
+    assert label.startswith("pixel · 10.0.0.1 · ")
+    assert "10.0.0.4" not in world.lookups  # the router already knows this name
+
+    hass.config_entries.flow.async_abort(flow["flow_id"])
+    entry = await add_tracking(hass, [PHONE])
+    assert by_id(hass, "device_tracker", f"{CTRL}_{PHONE}").name == "pixel"
+    world.lookups.clear()
+    await tick(hass, freezer)
+    assert world.lookups == []
+    assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(("host", "name"), [
+    ("pixel.lan", "pixel"), ("192-168-1-5.lan", None), ("192.168.1.5", None), (None, None)])
+async def test_reverse_dns(hass, host, name):
+    async def getnameinfo(address, flags):
+        assert (address, flags) == (("192.168.1.5", 0), socket.NI_NAMEREQD)
+        if host is None:
+            raise socket.gaierror("not found")
+        return host, "0"
+
+    with patch.object(asyncio.get_running_loop(), "getnameinfo", getnameinfo):
+        assert await names._lookup("192.168.1.5") == name

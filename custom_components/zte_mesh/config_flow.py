@@ -42,6 +42,7 @@ from .errors import (
     ZteUnsupported,
 )
 from .model import DeviceDetails, Snapshot
+from .names import NameResolver, is_address
 from .transport import fetch_fingerprint
 
 PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
@@ -92,7 +93,8 @@ async def check_login(
 ) -> tuple[DeviceDetails, Snapshot]:
     client = create_client(hass, data)
     try:
-        return await client.details(), await client.snapshot()
+        details = await client.details()
+        return details, await NameResolver().fill(await client.snapshot())
     finally:
         await client.logout()
 
@@ -103,7 +105,8 @@ def devices_form(
     names = dict(selected)
     labels = {mac: f"{name} · {mac}" for mac, name in selected.items()}
     for mac, client in (data.clients if data else {}).items():
-        names.setdefault(mac, display_name(hass, client))
+        if names.get(mac) in (None, mac) or is_address(names[mac]):
+            names[mac] = display_name(hass, client)
         node = data.nodes.get(client.ap_mac or "")
         parts = [names[mac], client.ip, mac, node.name if node else None, client.band]
         labels[mac] = " · ".join(dict.fromkeys(part for part in parts if part))
