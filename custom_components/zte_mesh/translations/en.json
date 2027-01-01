@@ -33,6 +33,14 @@
         "data": {
           "password": "Password"
         }
+      },
+      "login": {
+        "title": "Add {name}",
+        "description": "This access point of your mesh was found at {host}. Enter the login of its own panel; it may differ from the one of the router. Note: some devices lock logins after a few wrong passwords.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -46,8 +54,11 @@
     "abort": {
       "already_configured": "This device is already added",
       "reauth_successful": "New password saved",
-      "wrong_device": "A different device answers at this address"
-    }
+      "wrong_device": "A different device answers at this address",
+      "not_supported": "The device does not answer or is not supported",
+      "already_in_progress": "This device is already being added"
+    },
+    "flow_title": "{name}"
   },
   "options": {
     "step": {

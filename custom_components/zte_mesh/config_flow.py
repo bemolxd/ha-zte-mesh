@@ -13,7 +13,13 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_MAC,
+    CONF_NAME,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -25,6 +31,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.typing import DiscoveryInfoType
 
 from .const import (
     CONF_API,
@@ -56,6 +63,9 @@ USER_SCHEMA = vol.Schema(
         vol.Optional(CONF_USERNAME, default="admin"): str,
         vol.Required(CONF_PASSWORD): PASSWORD,
     }
+)
+LOGIN_SCHEMA = vol.Schema(
+    {key: value for key, value in USER_SCHEMA.schema.items() if key != CONF_HOST}
 )
 
 
@@ -170,6 +180,7 @@ class ZteConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
         self._title = ""
+        self._found: dict[str, str] = {}
         self._new_fingerprint = ""
         self._snapshot: Snapshot | None = None
         self._offline: dict[str, Client] = {}
@@ -219,16 +230,56 @@ class ZteConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if details:
                 await self.async_set_unique_id(details.id)
-                self._abort_if_unique_id_configured()
-                if details.tracking:
-                    return await self.async_step_devices()
-                return self.async_create_entry(title=self._title, data=self._data)
+                return await self._finish(details)
             errors["base"] = error
             user_input = {k: v for k, v in user_input.items() if k != CONF_PASSWORD}
         return self.async_show_form(
             step_id="user",
             errors=errors,
             data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input),
+        )
+
+    async def _finish(self, details: DeviceDetails) -> ConfigFlowResult:
+        self._abort_if_unique_id_configured()
+        if details.tracking:
+            return await self.async_step_devices()
+        return self.async_create_entry(title=self._title, data=self._data)
+
+    async def async_step_integration_discovery(
+        self, discovery_info: DiscoveryInfoType
+    ) -> ConfigFlowResult:
+        await self.async_set_unique_id(discovery_info[CONF_MAC])
+        self._abort_if_unique_id_configured()
+        try:
+            await detect_api(self.hass, discovery_info[CONF_HOST], allow_http=False)
+        except ZteError:
+            return self.async_abort(reason="not_supported")
+        self._found = dict(discovery_info)
+        self.context["title_placeholders"] = {"name": discovery_info[CONF_NAME]}
+        return await self.async_step_login()
+
+    async def async_step_login(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors = {}
+        if user_input is not None:
+            details, error = await self._check(
+                {**user_input, CONF_HOST: self._found[CONF_HOST]}
+            )
+            if details:
+                if details.id != self.unique_id:
+                    return self.async_abort(reason="wrong_device")
+                return await self._finish(details)
+            errors["base"] = error
+            user_input = {k: v for k, v in user_input.items() if k != CONF_PASSWORD}
+        return self.async_show_form(
+            step_id="login",
+            errors=errors,
+            description_placeholders={
+                "name": self._found[CONF_NAME],
+                "host": self._found[CONF_HOST],
+            },
+            data_schema=self.add_suggested_values_to_schema(LOGIN_SCHEMA, user_input),
         )
 
     async def async_step_devices(

@@ -23,6 +23,8 @@ Other models with the same web panel may work but have not been tested. The same
 
 ## Installation
 
+Requires Home Assistant 2026.1 or newer.
+
 [![Open ZTE Mesh in the Marketplace of your Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=bemolxd&repository=ha-zte-mesh&category=integration)
 
 Click the button to open the repository in the **Marketplace** built into Home Assistant (2026.11 or newer), install *ZTE Mesh* and restart Home Assistant.
@@ -33,7 +35,9 @@ Click the button to open the repository in the **Marketplace** built into Home A
 
 Then open *Settings → Devices & services → Add integration → ZTE Mesh* and enter the address and the panel login.
 
-In a mesh, add the main device as well as the access points. Only the main device knows every client. The access points add their own parameters and the 6 GHz clients, which the router reports as wired.
+In a mesh, start with the main device. A router with the `ubus` API then reports its access points, and Home Assistant shows them under *Discovered*: you only enter the login of each one. If an access point gets a new IP address, the integration follows it, as long as it was added over HTTPS.
+
+Add the main device as well as the access points. Only the main device knows every client. The access points add their own parameters and the 6 GHz clients, which the router reports as wired.
 
 Devices to track are picked while adding the main device. To change them later, open *Configure* on its entry. Devices that are not connected at the moment are listed there when their name is known.
 

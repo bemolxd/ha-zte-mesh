@@ -10,7 +10,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -29,6 +28,8 @@ from .const import (
     IN_USE_GRACE,
     SCAN_INTERVAL,
 )
+from .devices import find_devices
+from .discovery import AccessPointDiscovery
 from .errors import (
     ZteAuthError,
     ZteBusyError,
@@ -72,10 +73,7 @@ def create_client(hass: HomeAssistant, data: dict[str, Any]) -> PanelClient | Ub
 
 
 def display_name(hass: HomeAssistant, client: Client) -> str:
-    devices = dr.async_get(hass).async_get_devices(
-        connections={(dr.CONNECTION_NETWORK_MAC, client.mac)}
-    )
-    names = (device.name_by_user or device.name for device in devices)
+    names = (device.name_by_user or device.name for device in find_devices(hass, client.mac))
     return next(filter(None, names), None) or client.hostname or client.ip or client.mac
 
 
@@ -96,6 +94,7 @@ class ZteCoordinator(DataUpdateCoordinator[Snapshot]):
         self._last: tuple[datetime, Snapshot] | None = None
         self._seen: dict[str, tuple[datetime, Client]] = {}
         self._names = NameResolver()
+        self._discovery = AccessPointDiscovery(hass)
 
     async def _async_update_data(self) -> Snapshot:
         try:
@@ -118,6 +117,7 @@ class ZteCoordinator(DataUpdateCoordinator[Snapshot]):
         self.in_use = False
         data = self._with_node_names(data)
         if self.config_entry.data[CONF_TRACKING]:
+            self._discovery.check(data)
             data = add_agent_clients(data, self._agent_clients())
         data = await self._names.fill(data)
         now = dt_util.utcnow()

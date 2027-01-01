@@ -33,6 +33,14 @@
         "data": {
           "password": "Hasło"
         }
+      },
+      "login": {
+        "title": "Dodaj {name}",
+        "description": "Ten access point z Twojej sieci mesh znaleziono pod adresem {host}. Podaj login i hasło do jego własnego panelu; mogą być inne niż w routerze. Uwaga: niektóre urządzenia blokują logowanie po kilku błędnych hasłach.",
+        "data": {
+          "username": "Użytkownik",
+          "password": "Hasło"
+        }
       }
     },
     "error": {
@@ -46,8 +54,11 @@
     "abort": {
       "already_configured": "To urządzenie jest już dodane",
       "reauth_successful": "Zapisano nowe hasło",
-      "wrong_device": "Pod tym adresem jest inne urządzenie"
-    }
+      "wrong_device": "Pod tym adresem jest inne urządzenie",
+      "not_supported": "Urządzenie nie odpowiada albo nie jest obsługiwane",
+      "already_in_progress": "To urządzenie jest już dodawane"
+    },
+    "flow_title": "{name}"
   },
   "options": {
     "step": {

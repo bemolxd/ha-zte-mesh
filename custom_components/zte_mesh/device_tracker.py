@@ -5,11 +5,13 @@ from typing import Any
 from homeassistant.components.device_tracker import ScannerEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_DEVICES
 from .coordinator import ZteConfigEntry, ZteCoordinator
+from .devices import SHARED_DEVICES, find_devices
 from .model import Client
 
 PARALLEL_UPDATES = 0
@@ -39,6 +41,12 @@ class DeviceTracker(CoordinatorEntity[ZteCoordinator], ScannerEntity):
         self._mac = mac
         self._device_name = name
         self._attr_mac_address = mac
+        self._attr_device_info = DeviceInfo(connections={(CONNECTION_NETWORK_MAC, mac)})
+        if SHARED_DEVICES:
+            # These versions do not name a tracker after its device.
+            self._attr_has_entity_name = False
+            found = find_devices(coordinator.hass, mac)
+            self._attr_name = next((d.name_by_user or d.name for d in found), None) or name
 
     @property
     def unique_id(self) -> str:
