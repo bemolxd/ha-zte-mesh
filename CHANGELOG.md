@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0](https://github.com/bemolxd/ha-zte-mesh/compare/v0.3.0...v0.4.0) (2027-01-01)
+
+
+### Features
+
+* add dashboard cards for the router and its devices ([9407c3d](https://github.com/bemolxd/ha-zte-mesh/commit/9407c3de9bcf33e17ae1dc3c84d868339fc51ea5))
+* add status lights, traffic priority and the restart schedule ([a7d4cef](https://github.com/bemolxd/ha-zte-mesh/commit/a7d4cef664d705f42236bc4def470e20a2b1bd4a))
+
 ## [0.3.0](https://github.com/bemolxd/ha-zte-mesh/compare/v0.2.0...v0.3.0) (2027-01-01)
 
 
