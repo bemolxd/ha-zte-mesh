@@ -37,6 +37,8 @@ MIN_ATTEMPTS_LEFT = 3
 # The router keeps one session, so logging in again at once would throw the other user out.
 YIELD_SECONDS = 300
 RECENT_SECONDS = 120
+# The router ends every session 10 minutes after the login, even one in constant use.
+SESSION_SECONDS = 590
 
 ROUTER_API = "zwrt_router.api"
 PARENTAL_API = "zwrt_smart_mng.api"
@@ -129,6 +131,7 @@ class UbusClient:
         self.allow_control = False
         self.watched: tuple[str, ...] = ()
         self._last_ok: float | None = None
+        self._login_at = 0.0
         self._yield_until = 0.0
 
     async def _call(
@@ -232,6 +235,7 @@ class UbusClient:
         if str(answer.get("result")) != "0" or not answer.get("ubus_rpc_session"):
             raise ZteAuthError(f"login result {answer.get('result')}")
         self._sid = answer["ubus_rpc_session"]
+        self._login_at = time.monotonic()
 
     async def logout(self) -> None:
         async with self._lock:
@@ -264,7 +268,8 @@ class UbusClient:
         self._sid = NO_SESSION
         now = time.monotonic()
         # After an outage the session is simply gone; while polling, someone else took it.
-        if self._last_ok is not None and now - self._last_ok < RECENT_SECONDS:
+        polling = self._last_ok is not None and now - self._last_ok < RECENT_SECONDS
+        if polling and now - self._login_at < SESSION_SECONDS:
             self._yield_until = now + YIELD_SECONDS
 
     async def _open_session(self, force: bool = False) -> None:
