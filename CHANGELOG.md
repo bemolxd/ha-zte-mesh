@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/bemolxd/ha-zte-mesh/compare/v0.2.0...v0.3.0) (2027-01-01)
+
+
+### Features
+
+* add switches that cut tracked devices off the internet ([8306076](https://github.com/bemolxd/ha-zte-mesh/commit/830607693e547d1d0f7db7f47945f8a16c91e0c5))
+
+
+### Bug Fixes
+
+* give way for 5 minutes when someone logs in to the router panel ([9c7f4d1](https://github.com/bemolxd/ha-zte-mesh/commit/9c7f4d16d424586fe8ae8c90746f8938dd859756))
+
 ## [0.2.0](https://github.com/bemolxd/ha-zte-mesh/compare/v0.1.0...v0.2.0) (2027-01-01)
 
 
