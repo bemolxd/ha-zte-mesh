@@ -8,6 +8,7 @@ from homeassistant.helpers.typing import ConfigType
 from .cards import async_register_cards
 from .const import CONF_DEVICES, DOMAIN
 from .coordinator import ZteConfigEntry, ZteCoordinator
+from .devices import add_device, remove_device
 from .errors import ZteError
 
 PLATFORMS = [
@@ -42,14 +43,9 @@ def _update_devices(hass: HomeAssistant, entry: ZteConfigEntry) -> None:
     for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
         macs = {value for kind, value in device.connections if kind == dr.CONNECTION_NETWORK_MAC}
         if (DOMAIN, entry.unique_id) not in device.identifiers and not macs & tracked.keys():
-            registry.async_remove_device(device.id)
+            remove_device(hass, entry.entry_id, device.id)
     for mac, name in tracked.items():
-        # Without a name here Home Assistant would call the device by its MAC address.
-        registry.async_get_or_create(
-            config_entry_id=entry.entry_id,
-            connections={(dr.CONNECTION_NETWORK_MAC, mac)},
-            name=name,
-        )
+        add_device(hass, entry.entry_id, mac, name)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ZteConfigEntry) -> bool:

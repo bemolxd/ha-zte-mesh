@@ -6,9 +6,12 @@ import socket
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
-from custom_components.zte_mesh import config_flow, names, panel, ubus
+from custom_components.zte_mesh import config_flow, devices, names, panel, ubus
 from custom_components.zte_mesh.const import DOMAIN
 from custom_components.zte_mesh.errors import (
     ZteAuthError,
@@ -330,9 +333,10 @@ async def test_wrong_password_stops_polling(hass, world, freezer):
     for _ in range(5):
         await tick(hass, freezer)
     assert calls == 1  # no repeated logins that would lock the router
-    assert [f["context"]["source"] for f in hass.config_entries.flow.async_progress()] == ["reauth"]
+    (flow,) = (f for f in hass.config_entries.flow.async_progress()
+               if f["context"]["source"] != "integration_discovery")
+    assert flow["context"]["source"] == "reauth"
     del world.router_read
-    flow = hass.config_entries.flow.async_progress()[0]
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], {"password": "new"})
     await hass.async_block_till_done()
     assert result["reason"] == "reauth_successful" and entry.data["password"] == "new"
@@ -757,7 +761,9 @@ async def test_tracked_device_page(hass, world, freezer):
     registry = dr.async_get(hass)
 
     def device(mac):
-        found = registry.async_get_devices(connections={(dr.CONNECTION_NETWORK_MAC, mac)})
+        found = devices.find_devices(hass, mac)
+        if devices.SHARED_DEVICES:
+            return next((item for item in found if entry.entry_id in item.config_entries), None)
         return next((item for item in found if item.config_entry_id == entry.entry_id), None)
 
     registry.async_update_device(device(PHONE).id, name_by_user="Pixel")
@@ -830,3 +836,78 @@ async def test_expired_session_is_not_a_panel_user():
         with pytest.raises(ZteInUse):
             await client.read_many(ubus.STATUS_READS)
         assert router.logins == 2
+
+
+def discovered(hass):
+    return [flow for flow in hass.config_entries.flow.async_progress()
+            if flow["context"]["source"] == "integration_discovery"]
+
+
+async def test_access_points_are_discovered(hass, world, freezer):
+    await add_tracking(hass, [PHONE])
+    await hass.async_block_till_done(wait_background_tasks=True)
+    (flow,) = discovered(hass)  # the other access point has an unsupported panel
+    assert flow["context"]["unique_id"] == AP
+    assert flow["context"]["title_placeholders"] == {"name": "downstairs"}
+    await tick(hass, freezer, 3700)
+    assert len(discovered(hass)) == 1
+
+    configure = hass.config_entries.flow.async_configure
+    world.ap_error = ZteAuthError("x")
+    result = await configure(flow["flow_id"], {"password": "wrong"})
+    assert (result["step_id"], result["errors"]) == ("login", {"base": "invalid_auth"})
+    world.ap_error = None
+    result = await configure(flow["flow_id"], {"password": SECRET})
+    assert result["type"] == "create_entry"
+    assert result["data"]["host"] == PANEL_HOST and result["data"]["fingerprint"]
+    await hass.async_block_till_done()
+    await tick(hass, freezer, 3700)
+    assert discovered(hass) == []
+
+    await hass.config_entries.async_remove(result["result"].entry_id)
+    await tick(hass, freezer)
+    assert len(discovered(hass)) == 1
+
+
+async def test_ignored_access_point_stays_ignored(hass, world, freezer):
+    await add_tracking(hass, [PHONE])
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "ignore"}, data={"unique_id": AP, "title": "downstairs"})
+    await tick(hass, freezer, 3700)
+    assert discovered(hass) == []
+
+
+@pytest.mark.parametrize(("scheme", "broken", "followed"), [
+    ("https", True, True), ("https", False, False), ("http", True, False)])
+async def test_new_address_is_followed(hass, world, freezer, scheme, broken, followed):
+    entry = await add_ap(hass)
+    await add_tracking(hass, [PHONE])
+    hass.config_entries.async_update_entry(
+        entry, title="Attic (10.0.0.7)", data={**entry.data, "host": "10.0.0.7", "scheme": scheme})
+    world.ap_error = ZteError("down") if broken else None
+    await tick(hass, freezer)
+    world.ap_error = None
+    await tick(hass, freezer)
+    assert entry.state is ConfigEntryState.LOADED
+    host = PANEL_HOST if followed else "10.0.0.7"
+    assert (entry.data["host"], entry.title) == (host, f"Attic ({host})")
+
+
+async def test_trackers_describe_their_device(hass, world, caplog):
+    await add_tracking(hass, [PHONE])
+    assert value(hass, "device_tracker", PHONE) == "home"
+    assert "Detected that custom integration" not in caplog.text
+
+
+async def test_devices_of_other_integrations_are_left_alone(hass, world):
+    other = MockConfigEntry(domain="other")
+    other.add_to_hass(hass)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=other.entry_id, name="Old phone",
+        connections={(dr.CONNECTION_NETWORK_MAC, PHONE)})
+    entry = await add_tracking(hass, [PHONE])
+    await set_options(hass, entry, devices=[])
+    (device,) = devices.find_devices(hass, PHONE)
+    assert device.name == "Old phone"
+    assert dr.async_entries_for_config_entry(dr.async_get(hass), other.entry_id) == [device]

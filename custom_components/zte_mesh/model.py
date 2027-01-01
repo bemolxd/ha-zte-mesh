@@ -33,6 +33,7 @@ class MeshNode:
     model: str
     controller: bool
     named: bool = False
+    ip: str | None = None
 
 
 @dataclass(frozen=True)
@@ -176,8 +177,9 @@ def parse_ubus(
             name = to_text(lan_by_mac.get(mac, {}).get("hostname"))
             controller = to_mac(agent.get("up_mac")) is None
             fallback = model if controller else f"{model} {mac[-5:]}"
+            ip = to_text(lan_by_mac.get(mac, {}).get("ip_address"))
             nodes[mac] = MeshNode(
-                mac, name or fallback, model, controller, name is not None
+                mac, name or fallback, model, controller, name is not None, ip
             )
     controller_mac = next((n.mac for n in nodes.values() if n.controller), None)
 
