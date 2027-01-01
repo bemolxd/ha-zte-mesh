@@ -71,6 +71,19 @@ pip install -r requirements_test.txt
 pytest
 ```
 
+Commits go to `develop` and reach `main` through a pull request. `main` only accepts pull requests with passing tests, hassfest and HACS checks.
+
+Versions are managed by [release-please](https://github.com/googleapis/release-please), based on [Conventional Commits](https://www.conventionalcommits.org):
+
+| Commit | Effect before 1.0 |
+| --- | --- |
+| `fix: ...` | patch release |
+| `feat: ...` | minor release |
+| `feat!: ...` | minor release, marked as breaking |
+| `docs:`, `ci:`, `test:`, `chore:` | no release on their own |
+
+After a merge to `main`, the bot keeps a release pull request with the new version and the changelog. Merging it publishes the release.
+
 ## License
 
 [MIT](LICENSE). The license does not cover the ZTE logo.
