@@ -39,3 +39,11 @@ class ZteEntity(CoordinatorEntity[ZteCoordinator]):
             raise HomeAssistantError(f"The router refused the change: {err}") from err
         finally:
             await self.coordinator.async_refresh()
+
+
+class TrackedDeviceEntity(ZteEntity):
+    def __init__(self, coordinator: ZteCoordinator, key: str, mac: str, name: str) -> None:
+        super().__init__(coordinator, f"{key}_{mac}")
+        self._mac = mac
+        self._device_name = name
+        self._attr_device_info = DeviceInfo(connections={(CONNECTION_NETWORK_MAC, mac)})

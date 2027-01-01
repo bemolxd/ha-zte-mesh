@@ -22,8 +22,9 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import CONF_DEVICES
 from .coordinator import ZteConfigEntry, ZteCoordinator, display_name
-from .entity import ZteEntity
+from .entity import TrackedDeviceEntity, ZteEntity
 from .model import Client
 
 PARALLEL_UPDATES = 0
@@ -167,6 +168,10 @@ async def async_setup_entry(
                 for description in (SCHEDULE_SENSOR,)
                 if description.key in coordinator.data.status
             ),
+            *(
+                AccessPointSensor(coordinator, "access_point", mac, name)
+                for mac, name in entry.options.get(CONF_DEVICES, {}).items()
+            ),
             *(ChannelSensor(coordinator, band) for band in coordinator.data.radios),
             *(NetworkSensor(coordinator, band) for band in coordinator.data.radios),
         ]
@@ -266,6 +271,21 @@ class NetworkSensor(ZteEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {"bssid": ", ".join(bssid for _, bssid in self._networks if bssid) or None}
+
+
+class AccessPointSensor(TrackedDeviceEntity, SensorEntity):
+    _attr_translation_key = "access_point"
+
+    @property
+    def native_value(self) -> str | None:
+        client = self.coordinator.present(self._mac)
+        node = self.coordinator.data.nodes.get(client.ap_mac or "") if client else None
+        return node.name if node else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        client = self.coordinator.present(self._mac)
+        return {"band": client.band if client else None, "ip": client.ip if client else None}
 
 
 class ClientsSensor(ZteEntity, SensorEntity):

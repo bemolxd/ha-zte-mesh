@@ -125,7 +125,10 @@ class ZteCard extends HTMLElement {
   _entities() {
     const found = { all: [] };
     for (const item of Object.values(this._hass.entities || {})) {
-      if (item.device_id !== this._config.device || item.platform !== "zte_mesh") continue;
+      if (item.platform !== "zte_mesh") continue;
+      // Internet switches belong to the tracked devices, not to the router.
+      const tracked = item.translation_key === "internet" && item.entity_id.startsWith("switch.");
+      if (item.device_id !== this._config.device && !tracked) continue;
       const state = this._hass.states[item.entity_id];
       if (!state) continue;
       const entry = { id: item.entity_id, key: item.translation_key, domain: item.entity_id.split(".")[0], state };

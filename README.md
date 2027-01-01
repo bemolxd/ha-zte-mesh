@@ -4,7 +4,7 @@ Local integration for ZTE access points and routers. It shows which devices are 
 
 ## Features
 
-- **Presence**: a `device_tracker` for each device you pick, with the access point, band and IP address as attributes.
+- **Presence**: a `device_tracker` and an *Access point* sensor for each device you pick, with the band and IP address as attributes.
 - **Connected devices**: number and list for the whole network and for each mesh node.
 - **Access point**: download and upload rate, wired link speed, uplink state, channel, on/off state, network name (SSID) and BSSID of each band.
 - **Router** (`ubus`): mobile network, operator, LTE and 5G signal and bands, internet connection, download and upload rate, data used this month, data limit, unread text messages, firmware update, restart schedule, CPU and memory usage.
@@ -51,8 +51,7 @@ Both only need the router picked in the card settings.
 ```yaml
 triggers:
   - trigger: state
-    entity_id: device_tracker.my_phone
-    attribute: access_point
+    entity_id: sensor.my_phone_access_point
     to: Upstairs
 actions:
   - action: light.turn_on
@@ -62,7 +61,7 @@ actions:
 
 ## Good to know
 
-- Data is read every 30 seconds. A device becomes `not_home` 3 minutes after it disappears from the lists.
+- Data is read every 30 seconds. A device becomes `not_home` 1 minute after it disappears from the lists.
 - When the router cannot be reached, trackers become `unavailable`, not `not_home`.
 - The panel of an access point allows one user at a time. While you are logged in there, the last data is kept for up to 30 minutes and *Data paused* turns on. Log out when you are done, and polling resumes within 30 seconds. A router that keeps a single session is left alone for 5 minutes after someone logs in to its panel, and then Home Assistant logs in again. When you log in, the panel may ask whether to disconnect the other user: that is Home Assistant, and it is safe to confirm.
 - Turn off MAC address rotation for your home Wi-Fi on tracked phones.

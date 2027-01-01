@@ -10,7 +10,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import CONF_DEVICES
 from .coordinator import ZteConfigEntry, ZteCoordinator
-from .entity import ZteEntity
+from .entity import TrackedDeviceEntity, ZteEntity
 from .ubus import UbusClient
 
 PARALLEL_UPDATES = 1
@@ -37,21 +37,19 @@ async def async_setup_entry(
     async_add_entities(switches)
 
 
-class InternetSwitch(ZteEntity, SwitchEntity):
+class InternetSwitch(TrackedDeviceEntity, SwitchEntity):
     _attr_translation_key = "internet"
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self, coordinator: ZteCoordinator, client: UbusClient, mac: str, name: str
     ) -> None:
-        super().__init__(coordinator, f"internet_{mac}")
+        super().__init__(coordinator, "internet", mac, name)
         self._client = client
-        self._mac = mac
-        self._attr_translation_placeholders = {"device": name}
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"mac": self._mac, "device": self._attr_translation_placeholders["device"]}
+        return {"mac": self._mac, "device": self._device_name}
 
     @property
     def available(self) -> bool:

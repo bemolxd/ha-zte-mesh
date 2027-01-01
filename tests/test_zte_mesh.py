@@ -20,7 +20,7 @@ from custom_components.zte_mesh.errors import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 AP, AP2, CTRL = "02:00:00:00:00:a1", "02:00:00:00:00:a2", "02:00:00:00:00:c0"
 PHONE, PLUG, MAC6, SRV, NOIP = (f"02:00:00:00:01:0{i}" for i in range(1, 6))
@@ -289,9 +289,8 @@ async def test_presence(hass, world, freezer):
 
     del world.wifi[PHONE]
     await tick(hass, freezer)
-    assert by_id(hass, "device_tracker", f"{CTRL}_{PHONE}").state == "home"  # grace period
-    for _ in range(6):
-        await tick(hass, freezer)
+    assert by_id(hass, "device_tracker", f"{CTRL}_{PHONE}").state == "home"  # one missed read
+    await tick(hass, freezer)
     assert by_id(hass, "device_tracker", f"{CTRL}_{PHONE}").state == "not_home"
 
     world.router_error = ZteError("down")  # an outage is not an absence
@@ -750,3 +749,35 @@ async def test_cards_are_served(hass, world, hass_client_no_auth):
     answer = await (await hass_client_no_auth()).get(added[0])
     assert answer.status == 200
     assert "zte-mesh-router-card" in await answer.text()
+
+
+async def test_tracked_device_page(hass, world, freezer):
+    await add_ap(hass)
+    entry = await add_tracking(hass, [PHONE, MAC6])
+    registry = dr.async_get(hass)
+
+    def device(mac):
+        found = registry.async_get_devices(connections={(dr.CONNECTION_NETWORK_MAC, mac)})
+        return next((item for item in found if item.config_entry_id == entry.entry_id), None)
+
+    registry.async_update_device(device(PHONE).id, name_by_user="Pixel")
+    await set_options(hass, entry, devices=[PHONE, MAC6], controls=True)
+    entities = er.async_entries_for_device(er.async_get(hass), device(PHONE).id)
+    assert sorted(item.domain for item in entities) == ["device_tracker", "sensor", "switch"]
+    names = {hass.states.get(item.entity_id).name for item in entities}
+    assert names == {"Pixel", "Pixel Access point", "Pixel Internet"}
+
+    assert value(hass, "sensor", f"access_point_{PHONE}") == "downstairs"
+    laptop = by_id(hass, "sensor", f"{CTRL}_access_point_{MAC6}")
+    assert (laptop.state, laptop.attributes["ip"]) == ("downstairs", "10.0.0.3")
+    world.wifi[PHONE] = (AP2, "Agent_2.4G")
+    await tick(hass, freezer)
+    assert value(hass, "sensor", f"access_point_{PHONE}") == "Z3460 00:a2"
+    del world.wifi[PHONE]
+    for _ in range(8):
+        await tick(hass, freezer)
+    assert value(hass, "sensor", f"access_point_{PHONE}") == "unknown"
+
+    await set_options(hass, entry, devices=[MAC6], controls=True)
+    assert device(PHONE) is None
+    assert device(MAC6) and device(CTRL)
