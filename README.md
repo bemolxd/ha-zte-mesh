@@ -1,12 +1,14 @@
 # ZTE Mesh for Home Assistant
 
-Local, read-only integration for ZTE access points and routers. It shows which devices are connected, which access point they use, and the state of the access point itself. No cloud, and no settings are ever changed.
+Local integration for ZTE access points and routers. It shows which devices are connected, which access point they use, and the state of the access points and the router. No cloud. It only reads data, unless you allow restarts.
 
 ## Features
 
 - **Presence**: a `device_tracker` for each device you pick, with the access point, band and IP address as attributes.
 - **Connected devices**: number and list for the whole network and for each mesh node.
 - **Access point**: download and upload rate, wired link speed, uplink state, channel, on/off state, network name (SSID) and BSSID of each band.
+- **Router** (`ubus`): mobile network, operator, LTE and 5G signal and bands, internet connection, download and upload rate, data used this month, data limit, unread text messages, firmware update, CPU and memory usage.
+- **Restart** (`ubus`, off by default): buttons for the router and each access point. Turn them on under *Configure*.
 
 ## Supported devices
 
@@ -33,7 +35,7 @@ Then open *Settings → Devices & services → Add integration → ZTE Mesh* and
 
 In a mesh, add the main device as well as the access points. Only the main device knows every client. The access points add their own parameters and the 6 GHz clients, which the router reports as wired.
 
-Devices to track are picked while adding the main device. To change them later, open *Configure* on its entry.
+Devices to track are picked while adding the main device. To change them later, open *Configure* on its entry. Devices that are not connected at the moment are listed there when their name is known.
 
 ## Automation example
 
@@ -55,6 +57,8 @@ actions:
 - When the router cannot be reached, trackers become `unavailable`, not `not_home`.
 - The panel of an access point allows one user at a time. While you are logged in there, the last data is kept for up to 30 minutes and *Data paused* turns on. Log out when you are done, and polling resumes within 30 seconds. When you log in, the panel may ask whether to disconnect the other user: that is Home Assistant, and it is safe to confirm.
 - Turn off MAC address rotation for your home Wi-Fi on tracked phones.
+- Device names come from the router. When it does not know them, they are looked up in reverse DNS, which works when your DNS server also assigns the addresses (AdGuard Home, Pi-hole, dnsmasq).
+- Only the number of unread text messages is read, never their contents.
 - Signal strength per device is only available from an access point that is the main device of the mesh.
 - Some devices lock logins after a few wrong passwords. After a rejected password the integration stops polling and asks for a new one.
 
@@ -63,7 +67,7 @@ actions:
 - The password is sent only to the device, hashed the way its own panel does it, and never written to logs.
 - HTTPS is the default. Plain HTTP is used only if you enter the address with `http://`.
 - The devices use self-signed certificates, so the certificate seen during setup is pinned. If it changes, polling stops and Home Assistant asks you to confirm the new one. Some models ship the same certificate on every unit, which makes the pin weaker there.
-- Redirects are not followed, and only a fixed list of read requests plus login and logout can be sent.
+- Redirects are not followed, and only a fixed list of read requests plus login and logout can be sent. The two restart commands are added only when you allow them.
 - Home Assistant keeps the credentials of all integrations unencrypted in `.storage/core.config_entries`. Protect access to that folder and use encrypted backups.
 
 ## Development

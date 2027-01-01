@@ -52,10 +52,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Śledzone urządzenia",
-        "description": "Zaznacz urządzenia, dla których ma powstać encja obecności. Listę można później zmienić w opcjach.",
+        "title": "Urządzenia i sterowanie",
+        "description": "Zaznacz urządzenia, dla których ma powstać encja obecności. Te, których teraz nie ma w sieci, są na liście, jeśli znana jest ich nazwa.",
         "data": {
-          "devices": "Urządzenia"
+          "devices": "Urządzenia",
+          "controls": "Pozwól na restart routera i access pointów"
+        },
+        "data_description": {
+          "controls": "Dodaje przyciski restartu. Każde użycie przerywa działanie sieci na kilka minut."
         }
       }
     }
@@ -88,6 +92,66 @@
       },
       "network": {
         "name": "Sieć {band}"
+      },
+      "network_type": {
+        "name": "Sieć komórkowa"
+      },
+      "operator": {
+        "name": "Operator"
+      },
+      "lte_band": {
+        "name": "Pasmo LTE"
+      },
+      "nr_band": {
+        "name": "Pasmo 5G"
+      },
+      "signal_bars": {
+        "name": "Poziom sygnału"
+      },
+      "lte_rsrp": {
+        "name": "LTE RSRP"
+      },
+      "lte_rsrq": {
+        "name": "LTE RSRQ"
+      },
+      "lte_snr": {
+        "name": "LTE SNR"
+      },
+      "lte_rssi": {
+        "name": "LTE RSSI"
+      },
+      "nr_rsrp": {
+        "name": "5G RSRP"
+      },
+      "nr_rsrq": {
+        "name": "5G RSRQ"
+      },
+      "nr_snr": {
+        "name": "5G SNR"
+      },
+      "nr_rssi": {
+        "name": "5G RSSI"
+      },
+      "month_received": {
+        "name": "Pobrane w tym miesiącu"
+      },
+      "month_sent": {
+        "name": "Wysłane w tym miesiącu"
+      },
+      "sms_unread": {
+        "name": "Nieprzeczytane SMS-y"
+      },
+      "cpu": {
+        "name": "Użycie procesora"
+      },
+      "memory": {
+        "name": "Użycie pamięci"
+      },
+      "uptime": {
+        "name": "Działa od"
+      },
+      "connected_time": {
+        "name": "Połączony z internetem od"
       }
     },
     "binary_sensor": {
@@ -99,6 +163,26 @@
       },
       "in_use": {
         "name": "Dane wstrzymane (panel w użyciu)"
+      },
+      "internet": {
+        "name": "Internet"
+      },
+      "roaming": {
+        "name": "Roaming"
+      },
+      "limit_reached": {
+        "name": "Limit danych przekroczony"
+      },
+      "update": {
+        "name": "Aktualizacja firmware"
+      }
+    },
+    "button": {
+      "restart": {
+        "name": "Uruchom ponownie"
+      },
+      "restart_node": {
+        "name": "Uruchom ponownie: {node}"
       }
     }
   }

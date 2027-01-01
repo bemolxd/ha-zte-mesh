@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BUSY_RETRY_SECONDS,
     CONF_API,
+    CONF_CONTROLS,
     CONF_FINGERPRINT,
     CONF_NODE_NAMES,
     CONF_SCHEME,
@@ -35,6 +36,7 @@ from .errors import (
     ZteInUse,
 )
 from .model import Client, DeviceDetails, Snapshot, add_agent_clients, apply_node_names
+from .names import NameResolver
 from .panel import PanelClient
 from .ubus import UbusClient
 
@@ -78,10 +80,13 @@ class ZteCoordinator(DataUpdateCoordinator[Snapshot]):
             hass, _LOGGER, config_entry=entry, name=entry.title, update_interval=SCAN_INTERVAL
         )
         self.client = create_client(hass, dict(entry.data))
+        if isinstance(self.client, UbusClient):
+            self.client.allow_control = entry.options.get(CONF_CONTROLS, False)
         self.in_use = False
         self.rates: dict[str, float | None] = {"received": None, "sent": None}
         self._last: tuple[datetime, Snapshot] | None = None
         self._seen: dict[str, tuple[datetime, Client]] = {}
+        self._names = NameResolver()
 
     async def _async_update_data(self) -> Snapshot:
         try:
@@ -105,12 +110,17 @@ class ZteCoordinator(DataUpdateCoordinator[Snapshot]):
         data = self._with_node_names(data)
         if self.config_entry.data[CONF_TRACKING]:
             data = add_agent_clients(data, self._agent_clients())
+        data = await self._names.fill(data)
         now = dt_util.utcnow()
         for key in self.rates:
             self.rates[key] = self._rate(key, now, data)
         self._last = (now, data)
         self._seen.update({mac: (now, client) for mac, client in data.clients.items()})
         return data
+
+    @property
+    def read_at(self) -> datetime | None:
+        return self._last[0] if self._last else None
 
     def _with_node_names(self, data: Snapshot) -> Snapshot:
         entry = self.config_entry

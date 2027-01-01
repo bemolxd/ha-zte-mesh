@@ -6,7 +6,12 @@ from homeassistant.core import Event, HomeAssistant
 from .coordinator import ZteConfigEntry, ZteCoordinator
 from .errors import ZteError
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.DEVICE_TRACKER, Platform.SENSOR]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.DEVICE_TRACKER,
+    Platform.SENSOR,
+]
 
 
 async def _logout(coordinator: ZteCoordinator) -> None:

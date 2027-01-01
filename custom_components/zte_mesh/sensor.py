@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -10,7 +11,14 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfDataRate, UnitOfInformation
+from homeassistant.const import (
+    PERCENTAGE,
+    SIGNAL_STRENGTH_DECIBELS,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+    UnitOfDataRate,
+    UnitOfInformation,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -68,6 +76,64 @@ SENSORS = (
 )
 
 
+STATUS_SENSORS = (
+    *(SensorEntityDescription(key=key) for key in ("network_type", "operator")),
+    *(
+        SensorEntityDescription(key=key, entity_category=EntityCategory.DIAGNOSTIC)
+        for key in ("lte_band", "nr_band")
+    ),
+    SensorEntityDescription(key="signal_bars", state_class=SensorStateClass.MEASUREMENT),
+    *(
+        SensorEntityDescription(
+            key=f"{radio}_{key}",
+            device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=unit,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        )
+        for radio in ("lte", "nr")
+        for key, unit in (
+            ("rsrp", SIGNAL_STRENGTH_DECIBELS_MILLIWATT),
+            ("rsrq", SIGNAL_STRENGTH_DECIBELS),
+            ("snr", SIGNAL_STRENGTH_DECIBELS),
+            ("rssi", SIGNAL_STRENGTH_DECIBELS_MILLIWATT),
+        )
+    ),
+    *(
+        SensorEntityDescription(
+            key=key,
+            device_class=SensorDeviceClass.DATA_SIZE,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfInformation.BYTES,
+            suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
+            suggested_display_precision=1,
+        )
+        for key in ("month_received", "month_sent")
+    ),
+    SensorEntityDescription(key="sms_unread", state_class=SensorStateClass.MEASUREMENT),
+    *(
+        SensorEntityDescription(
+            key=key,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=PERCENTAGE,
+            suggested_display_precision=0,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        )
+        for key in ("cpu", "memory")
+    ),
+)
+STARTED_SENSORS = tuple(
+    SensorEntityDescription(
+        key=key,
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    )
+    for key in ("uptime", "connected_time")
+)
+# The counters lag behind the clock by a few seconds.
+STARTED_TOLERANCE = timedelta(seconds=90)
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ZteConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
@@ -79,6 +145,16 @@ async def async_setup_entry(
                 ZteSensor(coordinator, description)
                 for description in SENSORS
                 if getattr(coordinator.data, description.source) is not None
+            ),
+            *(
+                StatusSensor(coordinator, description)
+                for description in STATUS_SENSORS
+                if description.key in coordinator.data.status
+            ),
+            *(
+                StartedSensor(coordinator, description)
+                for description in STARTED_SENSORS
+                if description.key in coordinator.data.status
             ),
             *(ChannelSensor(coordinator, band) for band in coordinator.data.radios),
             *(NetworkSensor(coordinator, band) for band in coordinator.data.radios),
@@ -106,6 +182,32 @@ class ZteSensor(ZteEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         return self.entity_description.value(self.coordinator)
+
+
+class StatusSensor(ZteEntity, SensorEntity):
+    def __init__(self, coordinator: ZteCoordinator, description: SensorEntityDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+        self._attr_translation_key = description.key
+
+    @property
+    def native_value(self) -> Any:
+        return self.coordinator.data.status.get(self.entity_description.key)
+
+
+class StartedSensor(StatusSensor):
+    _started: datetime | None = None
+
+    @property
+    def native_value(self) -> datetime | None:
+        seconds = self.coordinator.data.status.get(self.entity_description.key)
+        read_at = self.coordinator.read_at
+        if seconds is None or read_at is None:
+            return None
+        started = (read_at - timedelta(seconds=seconds)).replace(microsecond=0)
+        if self._started is None or abs(started - self._started) > STARTED_TOLERANCE:
+            self._started = started
+        return self._started
 
 
 class ChannelSensor(ZteEntity, SensorEntity):

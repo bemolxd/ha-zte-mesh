@@ -52,10 +52,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Tracked devices",
-        "description": "Pick the devices that get a presence entity. You can change this later in the options.",
+        "title": "Devices and controls",
+        "description": "Pick the devices that get a presence entity. Devices that are not connected right now are listed when their name is known.",
         "data": {
-          "devices": "Devices"
+          "devices": "Devices",
+          "controls": "Allow restarting the router and access points"
+        },
+        "data_description": {
+          "controls": "Adds restart buttons. Each press cuts the network for a few minutes."
         }
       }
     }
@@ -88,6 +92,66 @@
       },
       "network": {
         "name": "Network {band}"
+      },
+      "network_type": {
+        "name": "Mobile network"
+      },
+      "operator": {
+        "name": "Operator"
+      },
+      "lte_band": {
+        "name": "LTE band"
+      },
+      "nr_band": {
+        "name": "5G band"
+      },
+      "signal_bars": {
+        "name": "Signal level"
+      },
+      "lte_rsrp": {
+        "name": "LTE RSRP"
+      },
+      "lte_rsrq": {
+        "name": "LTE RSRQ"
+      },
+      "lte_snr": {
+        "name": "LTE SNR"
+      },
+      "lte_rssi": {
+        "name": "LTE RSSI"
+      },
+      "nr_rsrp": {
+        "name": "5G RSRP"
+      },
+      "nr_rsrq": {
+        "name": "5G RSRQ"
+      },
+      "nr_snr": {
+        "name": "5G SNR"
+      },
+      "nr_rssi": {
+        "name": "5G RSSI"
+      },
+      "month_received": {
+        "name": "Downloaded this month"
+      },
+      "month_sent": {
+        "name": "Uploaded this month"
+      },
+      "sms_unread": {
+        "name": "Unread text messages"
+      },
+      "cpu": {
+        "name": "CPU usage"
+      },
+      "memory": {
+        "name": "Memory usage"
+      },
+      "uptime": {
+        "name": "Running since"
+      },
+      "connected_time": {
+        "name": "Online since"
       }
     },
     "binary_sensor": {
@@ -99,6 +163,26 @@
       },
       "in_use": {
         "name": "Data paused (panel in use)"
+      },
+      "internet": {
+        "name": "Internet"
+      },
+      "roaming": {
+        "name": "Roaming"
+      },
+      "limit_reached": {
+        "name": "Data limit reached"
+      },
+      "update": {
+        "name": "Firmware update"
+      }
+    },
+    "button": {
+      "restart": {
+        "name": "Restart"
+      },
+      "restart_node": {
+        "name": "Restart {node}"
       }
     }
   }

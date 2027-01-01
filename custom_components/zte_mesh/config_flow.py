@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import voluptuous as vol
@@ -15,6 +16,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -26,6 +28,7 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_API,
+    CONF_CONTROLS,
     CONF_DEVICES,
     CONF_FINGERPRINT,
     CONF_SCHEME,
@@ -41,8 +44,10 @@ from .errors import (
     ZteInsecure,
     ZteUnsupported,
 )
-from .model import DeviceDetails, Snapshot
+from .model import Client, DeviceDetails, Snapshot
+from .names import NameResolver, is_address
 from .transport import fetch_fingerprint
+from .ubus import UbusClient
 
 PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 USER_SCHEMA = vol.Schema(
@@ -87,23 +92,58 @@ async def detect_api(hass: HomeAssistant, host: str, allow_http: bool) -> dict[s
     )
 
 
+async def read_offline(client: Any) -> dict[str, Client]:
+    if not isinstance(client, UbusClient):
+        return {}
+    try:
+        listed = await client.offline()
+    except ZteError:
+        return {}
+    return {client.mac: client for client in listed}
+
+
 async def check_login(
     hass: HomeAssistant, data: dict[str, Any]
-) -> tuple[DeviceDetails, Snapshot]:
+) -> tuple[DeviceDetails, Snapshot, dict[str, Client]]:
     client = create_client(hass, data)
     try:
-        return await client.details(), await client.snapshot()
+        details = await client.details()
+        snapshot = await NameResolver().fill(await client.snapshot())
+        return details, snapshot, await read_offline(client)
     finally:
         await client.logout()
 
 
-def devices_form(
-    hass: HomeAssistant, data: Snapshot | None, selected: dict[str, str]
+async def devices_form(
+    hass: HomeAssistant,
+    data: Snapshot | None,
+    offline: dict[str, Client],
+    selected: dict[str, str],
+    controls: bool | None = None,
 ) -> tuple[vol.Schema, dict[str, str]]:
+    online = data.clients if data else {}
     names = dict(selected)
     labels = {mac: f"{name} · {mac}" for mac, name in selected.items()}
-    for mac, client in (data.clients if data else {}).items():
-        names.setdefault(mac, display_name(hass, client))
+
+    in_use = {client.ip for client in online.values()}
+    away = {
+        mac: client if client.ip not in in_use else replace(client, ip=None)
+        for mac, client in offline.items()
+        if mac not in online and not (data and mac in data.nodes)
+    }
+    for mac, client in (await NameResolver().fill_clients(away)).items():
+        name = display_name(hass, client)
+        # Phones with rotating addresses leave many nameless entries behind.
+        if mac not in selected and (name == mac or is_address(name)):
+            continue
+        if names.get(mac) in (None, mac) or is_address(names[mac]):
+            names[mac] = name
+        parts = [names[mac], client.ip, mac, "offline"]
+        labels[mac] = " · ".join(dict.fromkeys(part for part in parts if part))
+
+    for mac, client in online.items():
+        if names.get(mac) in (None, mac) or is_address(names[mac]):
+            names[mac] = display_name(hass, client)
         node = data.nodes.get(client.ap_mac or "")
         parts = [names[mac], client.ip, mac, node.name if node else None, client.band]
         labels[mac] = " · ".join(dict.fromkeys(part for part in parts if part))
@@ -114,7 +154,10 @@ def devices_form(
     selector = SelectSelector(
         SelectSelectorConfig(options=options, multiple=True, mode=SelectSelectorMode.LIST)
     )
-    return vol.Schema({vol.Optional(CONF_DEVICES, default=list(selected)): selector}), names
+    fields: dict[Any, Any] = {vol.Optional(CONF_DEVICES, default=list(selected)): selector}
+    if controls is not None:
+        fields[vol.Required(CONF_CONTROLS, default=controls)] = BooleanSelector()
+    return vol.Schema(fields), names
 
 
 def chosen_devices(user_input: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
@@ -129,6 +172,7 @@ class ZteConfigFlow(ConfigFlow, domain=DOMAIN):
         self._title = ""
         self._new_fingerprint = ""
         self._snapshot: Snapshot | None = None
+        self._offline: dict[str, Client] = {}
 
     @staticmethod
     @callback
@@ -147,7 +191,7 @@ class ZteConfigFlow(ConfigFlow, domain=DOMAIN):
             if CONF_API not in data:
                 found = await detect_api(self.hass, data[CONF_HOST], allow_http)
                 data = {**data, **found}
-            details, self._snapshot = await check_login(self.hass, data)
+            details, self._snapshot, self._offline = await check_login(self.hass, data)
         except ZteAuthError:
             return None, "invalid_auth"
         except ZteBusyError:
@@ -190,7 +234,7 @@ class ZteConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_devices(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        schema, names = devices_form(self.hass, self._snapshot, {})
+        schema, names = await devices_form(self.hass, self._snapshot, self._offline, {})
         if user_input is not None:
             return self.async_create_entry(
                 title=self._title, data=self._data, options=chosen_devices(user_input, names)
@@ -243,15 +287,27 @@ class ZteConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class ZteOptionsFlow(OptionsFlowWithReload):
+    _offline: dict[str, Client] | None = None
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         coordinator = getattr(self.config_entry, "runtime_data", None)
-        schema, names = devices_form(
+        client = coordinator.client if coordinator else None
+        can_control = isinstance(client, UbusClient)
+        options = self.config_entry.options
+        if self._offline is None:
+            self._offline = await read_offline(client)
+        schema, names = await devices_form(
             self.hass,
             coordinator.data if coordinator else None,
-            self.config_entry.options.get(CONF_DEVICES, {}),
+            self._offline,
+            options.get(CONF_DEVICES, {}),
+            options.get(CONF_CONTROLS, False) if can_control else None,
         )
         if user_input is not None:
-            return self.async_create_entry(data=chosen_devices(user_input, names))
+            controls = user_input.get(CONF_CONTROLS, options.get(CONF_CONTROLS, False))
+            return self.async_create_entry(
+                data={**chosen_devices(user_input, names), CONF_CONTROLS: controls}
+            )
         return self.async_show_form(step_id="init", data_schema=schema)

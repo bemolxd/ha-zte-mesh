@@ -53,11 +53,19 @@ class Snapshot:
     link_speed: int | None = None
     received: int | None = None
     sent: int | None = None
+    status: dict[str, Any] = field(default_factory=dict)
 
 
 def to_int(value: Any) -> int | None:
     try:
         return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def to_float(value: Any) -> float | None:
+    try:
+        return float(value)
     except (TypeError, ValueError):
         return None
 
@@ -196,6 +204,99 @@ def parse_ubus(
                         known, ap_mac=to_mac(agent.get("agent_mac")), band=band
                     )
     return Snapshot(clients=clients, nodes=nodes)
+
+
+def parse_offline(listed: list[dict[str, Any]]) -> list[Client]:
+    found: dict[str, Client] = {}
+    addresses: set[str] = set()
+    for item in sorted(listed, key=lambda i: str(i.get("offline_time")), reverse=True):
+        if (mac := to_mac(item.get("mac_address"))) is None or mac in found:
+            continue
+        ip = to_text(item.get("ip_address"))
+        # An address reused by a later device no longer identifies this one.
+        found[mac] = Client(
+            mac, None if ip in addresses else ip, to_text(item.get("hostname"))
+        )
+        if ip:
+            addresses.add(ip)
+    return list(found.values())
+
+
+NETWORK_TYPES = {"ENDC": "5G NSA", "NSA": "5G NSA", "LTE-NSA": "5G NSA", "SA": "5G SA"}
+UPDATE_STATES = {"1", "version_has_new_critical_software", "version_has_new_optional_software"}
+
+
+def _signal(net: dict[str, Any], prefix: str, name: str) -> dict[str, float | None]:
+    values = {key: to_float(net.get(f"{prefix}_{key}")) for key in ("rsrp", "rsrq", "snr", "rssi")}
+    # Without a cell the router reports zeros or leftovers.
+    if values["rsrp"] is None or not -156 <= values["rsrp"] < 0:
+        values = dict.fromkeys(values)
+    return {f"{name}_{key}": value for key, value in values.items()}
+
+
+def _usage(device: dict[str, Any]) -> dict[str, Any]:
+    cores = _instances(device.get("cpuinfo"))
+    idle = to_float(next((core.get("idle") for core in cores if core.get("name") == "all"), None))
+    memory = device.get("meminfo") or {}
+    total = to_float(memory.get("total"))
+    free = to_float(memory.get("avaliable") or memory.get("available"))
+    return {
+        "cpu": None if idle is None else round(100 - idle, 1),
+        "memory": round(100 * (1 - free / total), 1) if total and free is not None else None,
+        "uptime": to_int(device.get("device_uptime")),
+    }
+
+
+def parse_status(data: Snapshot, answers: dict[str, dict[str, Any]]) -> Snapshot:
+    status: dict[str, Any] = {}
+    if net := answers.get("nwinfo_get_netinfo"):
+        kind = to_text(net.get("network_type"))
+        lte, nr = _signal(net, "lte", "lte"), _signal(net, "nr5g", "nr")
+        band = re.search(r"\d+", str(net.get("wan_active_band") or ""))
+        status |= {
+            "network_type": NETWORK_TYPES.get((kind or "").upper(), kind),
+            "operator": to_text(net.get("network_provider_fullname")),
+            "signal_bars": to_int(net.get("signalbar")),
+            "roaming": (to_text(net.get("simcard_roam")) or "Home").lower() != "home",
+            "lte_band": f"B{band[0]}" if band and lte["lte_rsrp"] is not None else None,
+            "nr_band": to_text(net.get("nr5g_action_band")) if nr["nr_rsrp"] is not None else None,
+            **lte,
+            **nr,
+        }
+    if wan := answers.get("router_get_status"):
+        state = str(wan.get("current_wan_status") or "")
+        status["internet"] = state == "connected" or state.endswith("_connected")
+    if traffic := answers.get("get_wwandst"):
+        status |= {
+            "month_received": to_int(traffic.get("month_rx_bytes")),
+            "month_sent": to_int(traffic.get("month_tx_bytes")),
+            "connected_time": to_int(traffic.get("real_time")),
+        }
+        data = replace(
+            data,
+            received=to_int(traffic.get("real_rx_bytes")),
+            sent=to_int(traffic.get("real_tx_bytes")),
+        )
+    if limit := answers.get("get_wwandst_monthlimit"):
+        enabled = str(limit.get("enable")) == "1"
+        status |= {
+            "limit_reached": enabled and str(limit.get("overflow")) == "1",
+            "limit_enabled": enabled,
+            "limit_warning_percent": to_int(limit.get("ratio")) if enabled else None,
+        }
+    if reset := answers.get("get_wwandst_clearday"):
+        enabled = str(reset.get("enable")) == "1"
+        status["reset_day"] = to_int(reset.get("clearday")) if enabled else None
+    if sms := answers.get("zwrt_wms_get_wms_capacity"):
+        counts = [to_int(sms.get(key)) for key in ("sms_dev_unread_num", "sms_sim_unread_num")]
+        status["sms_unread"] = sum(filter(None, counts)) if any(c is not None for c in counts) else None
+    if update := answers.get("get_update_info"):
+        available = str(update.get("new_version_state")) in UPDATE_STATES
+        status["update"] = available
+        status["update_version"] = to_text(update.get("dm_new_version")) if available else None
+    if device := answers.get("get_device_info"):
+        status |= _usage(device)
+    return replace(data, status=status)
 
 
 def apply_node_names(data: Snapshot, names: dict[str, str]) -> Snapshot:
